@@ -3,24 +3,44 @@
 import { db } from "@/lib/prisma";
 import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
+
+const accountIdSchema = z.string().uuid();
 
 export async function deleteAccount(accountId) {
-  const { userId } = await auth();
+  const { userId: clerkUserId } = await auth();
 
-  if (!userId) {
+  if (!clerkUserId) {
     throw new Error("Unauthorized");
   }
 
-  const account = await db.account.findUnique({
-    where: { id: accountId },
+  const safeAccountId = accountIdSchema.parse(accountId);
+
+  const user = await db.user.findUnique({
+    where: { clerkUserId },
+    select: { id: true },
   });
 
-  if (!account) {
-    throw new Error("Account not found");
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  const ownedAccount = await db.account.findFirst({
+    where: {
+      id: safeAccountId,
+      userId: user.id,
+    },
+    select: { id: true },
+  });
+
+  if (!ownedAccount) {
+    throw new Error(
+      "Account not found or you do not have permission to delete it."
+    );
   }
 
   await db.account.delete({
-    where: { id: accountId },
+    where: { id: ownedAccount.id },
   });
 
   revalidatePath("/dashboard");

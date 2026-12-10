@@ -1,14 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { deleteUserAccount } from "@/actions/delete-user";
 import { Button } from "@/components/ui/button";
 
 export default function DeleteAccountButton() {
   const [loading, setLoading] = useState(false);
+  const router = useRouter();
 
   const handleDelete = async () => {
-    const confirmDelete = confirm(
+    const confirmDelete = window.confirm(
       "Are you sure? This will permanently delete your account and all data."
     );
 
@@ -18,7 +20,7 @@ export default function DeleteAccountButton() {
 
     await deleteUserAccount();
 
-    window.location.href = "/";
+    router.push("/");
   };
 
   return (
