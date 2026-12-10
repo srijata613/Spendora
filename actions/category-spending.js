@@ -1,59 +1,129 @@
+
 "use server";
 
 import { db } from "@/lib/prisma";
 import { auth } from "@clerk/nextjs/server";
+import {
+  convertAmount,
+  getExchangeRatesToBase,
+} from "@/lib/currency";
 
 export async function getCategorySpending() {
-
   const { userId } = await auth();
 
+  if (!userId) throw new Error("Unauthorized");
+
   const user = await db.user.findUnique({
-    where: { clerkUserId: userId }
-  });
-
-  if (!user) return [];
-
-  const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-
-  const previousMonth = new Date(startOfMonth);
-  previousMonth.setMonth(previousMonth.getMonth() - 1);
-
-  const spending = await db.transaction.groupBy({
-    by: ["category"],
-    where: {
-      userId: user.id,
-      type: "EXPENSE",
-      date: { gte: startOfMonth }
+    where: { clerkUserId: userId },
+    select: {
+      id: true,
+      baseCurrency: true,
     },
-    _sum: {
-      amount: true
-    }
   });
 
-  const previousSpending = await db.transaction.groupBy({
-    by: ["category"],
+  if (!user) throw new Error("User not found");
+
+  const now = new Date();
+
+  const currentStart = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    1
+  );
+
+  const nextStart = new Date(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    1
+  );
+
+  const previousStart = new Date(
+    now.getFullYear(),
+    now.getMonth() - 1,
+    1
+  );
+
+  const transactions = await db.transaction.findMany({
     where: {
       userId: user.id,
       type: "EXPENSE",
+      status: "COMPLETED",
       date: {
-        gte: previousMonth,
-        lt: startOfMonth
-      }
+        gte: previousStart,
+        lt: nextStart,
+      },
     },
-    _sum: {
-      amount: true
-    }
+    include: {
+      account: {
+        select: { currency: true },
+      },
+    },
   });
 
-  return {
-    current: spending.map(s => ({
-      category: s.category,
-      amount: Number(s._sum.amount)
-    })),
-    previous: previousSpending.map(s => ({
-      category: s.category,
-      amount: Number(s._sum.amount)
-    }))
-  };
+  const baseCurrency = user.baseCurrency || "USD";
+
+  const currencies = transactions.map(
+    (transaction) =>
+      transaction.account?.currency || baseCurrency
+  );
+
+  try {
+    const rateSet = await getExchangeRatesToBase(
+      baseCurrency,
+      currencies
+    );
+
+    const current = new Map();
+    const previous = new Map();
+
+    for (const transaction of transactions) {
+      const sourceCurrency =
+        transaction.account?.currency || baseCurrency;
+
+      const amount = convertAmount(
+        Number(transaction.amount),
+        sourceCurrency,
+        baseCurrency,
+        rateSet
+      );
+
+      const target =
+        transaction.date >= currentStart
+          ? current
+          : previous;
+
+      target.set(
+        transaction.category,
+        (target.get(transaction.category) || 0) + amount
+      );
+    }
+
+    return {
+      current: [...current].map(([category, amount]) => ({
+        category,
+        amount,
+      })),
+      previous: [...previous].map(([category, amount]) => ({
+        category,
+        amount,
+      })),
+      currency: baseCurrency,
+      rateDate: rateSet.rateDate,
+      conversionAvailable: true,
+    };
+  } catch (error) {
+    console.error(
+      "Category spending currency conversion failed:",
+      error
+    );
+
+    return {
+      current: [],
+      previous: [],
+      currency: baseCurrency,
+      conversionAvailable: false,
+      error:
+        "Current exchange rates are unavailable. Cross-currency category totals are hidden.",
+    };
+  }
 }

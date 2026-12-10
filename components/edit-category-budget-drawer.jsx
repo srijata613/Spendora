@@ -1,36 +1,69 @@
+
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { updateCategoryBudget } from "@/actions/category-budget";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export default function EditCategoryBudgetDrawer({ budget, children }) {
-  const [amount, setAmount] = useState(budget.amount);
+export default function EditCategoryBudgetDrawer({
+  budget,
+  children,
+}) {
+  const router = useRouter();
+
+  const [amount, setAmount] = useState(
+    budget.amount == null ? "" : String(budget.amount)
+  );
+
+  const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
-    await updateCategoryBudget(budget.id, Number(amount));
-    window.location.reload();
+    if (saving || !amount) return;
+
+    setSaving(true);
+
+    try {
+      await updateCategoryBudget(budget.id, amount);
+
+      toast.success("Category budget updated.");
+      router.refresh();
+    } catch (error) {
+      toast.error(
+        error.message || "Could not update category budget."
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="flex items-center gap-2">
-
       {children}
 
-      <div className="flex gap-2">
+      <div className="flex items-center gap-2">
         <Input
           type="number"
+          min="0.01"
+          max="9999999999.99"
+          step="0.01"
           value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          className="w-24"
+          onChange={(event) => setAmount(event.target.value)}
+          className="w-28"
+          placeholder={`Amount (${budget.currency || "USD"})`}
+          aria-label={`Budget amount in ${budget.currency || "USD"}`}
         />
 
-        <Button size="sm" onClick={handleSave}>
-          Save
+        <Button
+          size="sm"
+          onClick={handleSave}
+          disabled={saving || !amount}
+        >
+          {saving ? "Saving..." : "Save"}
         </Button>
       </div>
-
     </div>
   );
 }

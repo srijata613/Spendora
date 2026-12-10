@@ -1,16 +1,28 @@
+
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 export default function FinancialHealthCard({ score }) {
+  const validScore =
+    score !== null &&
+    score !== undefined &&
+    Number.isFinite(Number(score));
 
-  let color = "text-red-500";
+  const numericScore = validScore ? Number(score) : null;
 
-  if (score >= 80) {
-    color = "text-green-500";
-  } else if (score >= 60) {
-    color = "text-yellow-500";
-  }
+  const color = !validScore
+    ? "text-muted-foreground"
+    : numericScore >= 80
+      ? "text-green-500"
+      : numericScore >= 60
+        ? "text-yellow-500"
+        : "text-red-500";
 
   return (
     <Card>
@@ -18,18 +30,23 @@ export default function FinancialHealthCard({ score }) {
         <CardTitle>Financial Health</CardTitle>
       </CardHeader>
 
-      <CardContent className="flex items-center justify-between">
-
+      <CardContent className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm text-muted-foreground">
             Overall financial score
           </p>
+
+          {!validScore && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Your score is temporarily unavailable because required
+              financial data could not be verified.
+            </p>
+          )}
         </div>
 
         <div className={`text-3xl font-bold ${color}`}>
-          {score}/100
+          {validScore ? `${numericScore}/100` : "—"}
         </div>
-
       </CardContent>
     </Card>
   );

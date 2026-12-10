@@ -1,89 +1,157 @@
+
 "use server";
 
 import { db } from "@/lib/prisma";
 import { auth } from "@clerk/nextjs/server";
 import { parseFinanceIntent } from "@/lib/ai/intent-parser";
+import {
+  convertAmount,
+  getExchangeRatesToBase,
+} from "@/lib/currency";
+import { formatCurrency } from "@/lib/currency-format";
+import { z } from "zod";
 
 export async function askFinanceAI(question) {
-
   const { userId } = await auth();
-  if (!userId) return "Unauthorized";
+
+  if (!userId) {
+    return "Please sign in to use Spendora AI.";
+  }
 
   const user = await db.user.findUnique({
-    where: { clerkUserId: userId }
+    where: { clerkUserId: userId },
+    select: {
+      id: true,
+      baseCurrency: true,
+    },
   });
 
-  if (!user) return "User not found";
+  if (!user) {
+    return "Your Spendora profile could not be found.";
+  }
 
-  const intent = await parseFinanceIntent(question);
+  const baseCurrency = user.baseCurrency || "USD";
 
-  switch (intent.intent) {
+  try {
+    const safeQuestion = z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .parse(question);
 
-    case "category_spending": {
+    const intent = await parseFinanceIntent(safeQuestion);
 
-      const tx = await db.transaction.findMany({
-        where: {
-          userId: user.id,
-          type: "EXPENSE",
-          category:{
-            equals: intent.category,
-            mode: "insensitive"
-          }
+    switch (intent.intent) {
+      case "category_spending":
+      case "total_spending":
+      case "total_income": {
+        const transactions = await db.transaction.findMany({
+          where: {
+            userId: user.id,
+            type: intent.intent === "total_income"
+              ? "INCOME"
+              : "EXPENSE",
+            status: "COMPLETED",
+            ...(intent.intent === "category_spending"
+              ? {
+                  category: {
+                    equals: intent.category,
+                    mode: "insensitive",
+                  },
+                }
+              : {}),
+          },
+          include: {
+            account: {
+              select: { currency: true },
+            },
+          },
+        });
+
+        const currencies = transactions.map(
+          (transaction) =>
+            transaction.account?.currency || baseCurrency
+        );
+
+        const rateSet = await getExchangeRatesToBase(
+          baseCurrency,
+          currencies
+        );
+
+        const total = transactions.reduce(
+          (sum, transaction) => {
+            const currency =
+              transaction.account?.currency || baseCurrency;
+
+            return sum + convertAmount(
+              Number(transaction.amount),
+              currency,
+              baseCurrency,
+              rateSet
+            );
+          },
+          0
+        );
+
+        if (intent.intent === "category_spending") {
+          return `You spent ${formatCurrency(total, baseCurrency)} on ${intent.category}.`;
         }
-      });
 
-      const total = tx.reduce(
-        (sum, t) => sum + Number(t.amount),
-        0
-      );
-
-      return `You spent $${total} on ${intent.category}`;
-    }
-
-    case "total_spending": {
-
-      const tx = await db.transaction.findMany({
-        where: {
-          userId: user.id,
-          type: "EXPENSE"
+        if (intent.intent === "total_income") {
+          return `Your recorded total income is ${formatCurrency(total, baseCurrency)}.`;
         }
-      });
 
-      const total = tx.reduce(
-        (sum, t) => sum + Number(t.amount),
-        0
-      );
+        return `Your recorded total spending is ${formatCurrency(total, baseCurrency)}.`;
+      }
 
-      return `Your total spending is $${total}`;
+      case "subscription_count": {
+        const count = await db.transaction.count({
+          where: {
+            userId: user.id,
+            type: "EXPENSE",
+            status: "COMPLETED",
+            isRecurring: true,
+          },
+        });
+
+        return `You have ${count} active recurring expenses. This includes subscriptions and other recurring payments.`;
+      }
+
+      case "debt_total": {
+        const debts = await db.debt.findMany({
+          where: { userId: user.id },
+        });
+
+        const rateSet = await getExchangeRatesToBase(
+          baseCurrency,
+          debts.map(
+            (debt) => debt.currency || baseCurrency
+          )
+        );
+
+        const total = debts.reduce(
+          (sum, debt) => sum + convertAmount(
+            Number(debt.balance),
+            debt.currency || baseCurrency,
+            baseCurrency,
+            rateSet
+          ),
+          0
+        );
+
+        return `Your recorded outstanding debt is ${formatCurrency(total, baseCurrency)}.`;
+      }
+
+      default:
+        return "I couldn't answer that financial question yet. Try asking about spending, income, a category, recurring expenses or debt.";
     }
+  } catch (error) {
+    console.error(
+      "Spendora AI financial lookup failed:",
+      error
+    );
 
-    case "subscription_count": {
-
-      const subs = await db.transaction.findMany({
-        where: {
-          userId: user.id,
-          isRecurring: true
-        }
-      });
-
-      return `You have ${subs.length} active subscriptions`;
-    }
-
-    case "debt_total": {
-
-      const debts = await db.debt.findMany({
-        where: { userId: user.id }
-      });
-
-      const total = debts.reduce(
-        (sum, d) => sum + Number(d.balance),
-        0
-      );
-
-      return `Your total debt is $${total}`;
-    }
-
-    default:
-      return "I couldn't understand that yet.";
+    return "I couldn't safely calculate that because the required exchange-rate data is currently unavailable. Please try again later.";
   }
 }

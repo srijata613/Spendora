@@ -1,26 +1,49 @@
+
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useClerk } from "@clerk/nextjs";
+import { toast } from "sonner";
 import { deleteUserAccount } from "@/actions/delete-user";
 import { Button } from "@/components/ui/button";
 
 export default function DeleteAccountButton() {
   const [loading, setLoading] = useState(false);
-  const router = useRouter();
+  const { signOut } = useClerk();
 
   const handleDelete = async () => {
-    const confirmDelete = window.confirm(
-      "Are you sure? This will permanently delete your account and all data."
+    const confirmed = window.confirm(
+      "Are you sure? This permanently deletes your Spendora financial data and queues deletion of your authentication account."
     );
 
-    if (!confirmDelete) return;
+    if (!confirmed || loading) return;
 
     setLoading(true);
 
-    await deleteUserAccount();
+    try {
+      const result = await deleteUserAccount();
 
-    router.push("/");
+      if (!result?.success) {
+        toast.error(
+          result?.error ||
+            "Account deletion could not be completed."
+        );
+        return;
+      }
+
+      toast.success(
+        "Your Spendora data has been deleted. Authentication cleanup will finish automatically."
+      );
+
+      await signOut();
+      window.location.replace("/");
+    } catch (error) {
+      toast.error(
+        error.message || "Could not delete your account."
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

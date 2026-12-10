@@ -1,11 +1,15 @@
+
 export const dynamic = "force-dynamic";
 
-import { Suspense } from "react";
 import { getUserAccounts, getDashboardData } from "@/actions/dashboard";
 import { getCurrentBudget } from "@/actions/budget";
-
 import { getCategoryBudgets } from "@/actions/category-budget";
 import { getCategorySpending } from "@/actions/category-spending";
+import { getUpcomingBills } from "@/actions/bills";
+import { getUserDebts } from "@/actions/debt";
+import { getFinancialHealthScore } from "@/actions/financial-health";
+import { getSpendingInsights } from "@/actions/spending-insights";
+import { getAnomalyInsights } from "@/actions/anomaly-insights";
 
 import { AccountCard } from "./_components/account-card";
 import { CreateAccountDrawer } from "@/components/create-account-drawer";
@@ -14,27 +18,18 @@ import { DashboardOverview } from "./_components/transaction-overview";
 import { SubscriptionCard } from "./_components/subscription-card";
 import CategoryBudgetCard from "./_components/category-budget-card";
 import CreateCategoryBudgetDrawer from "@/components/create-category-budget-drawer";
-
 import UpcomingBills from "./_components/upcoming-bills";
 import CreateBillDrawer from "@/components/create-bill-drawer";
-import { getUpcomingBills } from "@/actions/dashboard";
+import DebtPlanner from "./_components/debt-planner";
+import FinancialHealthCard from "./_components/financial-health-card";
+import SpendingInsightsCard from "./_components/spending-insights-card";
+import AnomalyCard from "./_components/anomaly-card";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
-import { getUserDebts } from "@/actions/debt";
-import DebtPlanner from "./_components/debt-planner";
-import FinancialHealthCard from "./_components/financial-health-card";
-import { getFinancialHealthScore } from "@/actions/financial-health";
-
-import { getSpendingInsights } from "@/actions/spending-insights";
-import SpendingInsightsCard from "./_components/spending-insights-card";
-import { getAnomalyInsights } from "@/actions/anomaly-insights";
-import AnomalyCard from "./_components/anomaly-card";
-import AIFinanceChat from "@/components/ai-finance-chat";
 
 export default async function DashboardPage() {
-
   const [
     accounts,
     dashboardData,
@@ -44,7 +39,7 @@ export default async function DashboardPage() {
     debts,
     financialHealth,
     insights,
-    anomalies
+    anomalies,
   ] = await Promise.all([
     getUserAccounts(),
     getDashboardData(),
@@ -57,22 +52,32 @@ export default async function DashboardPage() {
     getAnomalyInsights(),
   ]);
 
-  const {
-    transactions = [],
-    subscriptions = [],
-    totalMonthlySubscriptions = 0
-  } = dashboardData || {};
+  const transactions = dashboardData?.transactions || [];
+  const subscriptions = dashboardData?.subscriptions || [];
+  const baseCurrency = dashboardData?.baseCurrency || "USD";
 
-  const defaultAccount = accounts?.find((account) => account.isDefault);
-
-  // Get budget for default account
-  let budgetData = null;
-  if (defaultAccount) {
-    budgetData = await getCurrentBudget(defaultAccount.id);
-  }
+  const budgetData = await getCurrentBudget();
 
   return (
     <div className="space-y-8">
+      {!dashboardData?.conversionAvailable && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          Live reference exchange rates are currently unavailable.
+          Account-level amounts remain in their original currencies;
+          cross-currency totals are hidden until rates can be verified.
+        </div>
+      )}
+
+      {dashboardData?.rateDate && (
+        <p className="text-xs text-muted-foreground">
+          Cross-currency figures use the latest published reference
+          rates dated {dashboardData.rateDate}. They are not
+          historical transaction-date exchange rates.
+        </p>
+      )}
 
       <FinancialHealthCard score={financialHealth} />
 
@@ -80,115 +85,172 @@ export default async function DashboardPage() {
 
       <AnomalyCard anomalies={anomalies} />
 
-      {/* Monthly Budget */}
-      {defaultAccount && (
-        <BudgetProgress
-          initialBudget={budgetData?.budget}
-          currentExpenses={budgetData?.currentExpenses || 0}
-        />
-      )}
+      <BudgetProgress
+        initialBudget={budgetData.budget}
+        currentExpenses={budgetData.currentExpenses}
+        currency={budgetData.currency || baseCurrency}
+        conversionAvailable={budgetData.conversionAvailable}
+      />
 
-      {/* Category Budgets */}
-      <div className="space-y-4">
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">
+              Category Budgets
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Track spending against your category limits.
+            </p>
+          </div>
 
-        <CreateCategoryBudgetDrawer>
-          <Button variant="outline" size="sm">
-            + Add Category Budget
-          </Button>
-        </CreateCategoryBudgetDrawer>
+          <CreateCategoryBudgetDrawer currency={baseCurrency}>
+            <Button variant="outline" size="sm">
+              <Plus className="mr-1 h-4 w-4" />
+              Add Budget
+            </Button>
+          </CreateCategoryBudgetDrawer>
+        </div>
 
-        {categoryBudgets?.length > 0 && (
+        {(
+          categorySpending?.conversionAvailable === false ||
+          categoryBudgets.some(
+            (budget) => budget.conversionAvailable === false
+          )
+        ) && (
+          <p className="rounded-lg border border-amber-200 p-3 text-sm text-amber-800">
+            Some category totals cannot currently be compared because
+            exchange rates could not be verified. You can still edit a
+            limit to save it in {baseCurrency}.
+          </p>
+        )}
+
+        {categoryBudgets.length > 0 ? (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-
             {categoryBudgets.map((budget) => {
+              const spendingAvailable =
+                categorySpending?.conversionAvailable !== false;
 
-              const currentSpent =
-                categorySpending.current.find(
-                  (s) =>
-                    s.category?.toLowerCase() ===
-                    budget.category?.toLowerCase()
-                )?.amount || 0;
+              const currentSpent = spendingAvailable
+                ? categorySpending.current.find(
+                    (item) =>
+                      item.category?.toLowerCase() ===
+                      budget.category?.toLowerCase()
+                  )?.amount ?? 0
+                : null;
 
-              const previousSpent =
-                categorySpending.previous.find(
-                  (s) =>
-                    s.category?.toLowerCase() ===
-                    budget.category?.toLowerCase()
-                )?.amount || 0;
+              const previousSpent = spendingAvailable
+                ? categorySpending.previous.find(
+                    (item) =>
+                      item.category?.toLowerCase() ===
+                      budget.category?.toLowerCase()
+                  )?.amount ?? 0
+                : null;
 
               const rollover =
-                budget.rollover
-                  ? Math.max(Number(budget.amount) - previousSpent, 0)
+                budget.rollover &&
+                budget.amount !== null &&
+                previousSpent !== null
+                  ? Math.max(
+                      Number(budget.amount) - previousSpent,
+                      0
+                    )
                   : 0;
 
-              const spent = currentSpent;
-              const limit = Number(budget.amount) + rollover;
+              const limit =
+                budget.amount === null
+                  ? null
+                  : Number(budget.amount) + rollover;
 
               return (
                 <CategoryBudgetCard
                   key={budget.id}
                   budget={budget}
-                  spent={spent}
+                  spent={currentSpent}
                   limit={limit}
                   rollover={rollover}
                 />
               );
             })}
-
           </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            No category budgets yet.
+          </p>
         )}
+      </section>
 
-      </div>
-
-      {/* Subscriptions */}
       <SubscriptionCard
         subscriptions={subscriptions}
-        total={totalMonthlySubscriptions}
+        total={dashboardData?.totalMonthlySubscriptions}
+        currency={baseCurrency}
+        conversionAvailable={
+          dashboardData?.conversionAvailable !== false
+        }
       />
 
-      {/* BILL REMINDER FEATURE */}
-      <div className="space-y-4">
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">
+              Upcoming Bills
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Review due dates and mark payments when completed.
+            </p>
+          </div>
 
-        <CreateBillDrawer>
-          <Button variant="outline" size="sm">
-            + Add Bill Reminder
-          </Button>
-        </CreateBillDrawer>
+          <CreateBillDrawer currency={baseCurrency}>
+            <Button variant="outline" size="sm">
+              <Plus className="mr-1 h-4 w-4" />
+              Add Bill
+            </Button>
+          </CreateBillDrawer>
+        </div>
 
         <UpcomingBills bills={upcomingBills || []} />
+      </section>
 
-        <UpcomingBills />
+      <DebtPlanner debts={debts} currency={baseCurrency} />
 
-        {/* Debt Planner */}
-        <DebtPlanner debts={debts} />
-
-      </div>
-
-      {/* Dashboard Overview */}
       <DashboardOverview
         accounts={accounts}
         transactions={transactions}
       />
 
-      {/* Accounts */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <section
+        id="accounts"
+        className="scroll-mt-24 space-y-4"
+      >
+        <div>
+          <h2 className="text-lg font-semibold">
+            Your Accounts
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Balances are displayed in each account&apos;s original currency.
+          </p>
+        </div>
 
-        <CreateAccountDrawer>
-          <Card className="hover:shadow-md transition-shadow cursor-pointer border-dashed">
-            <CardContent className="flex flex-col items-center justify-center text-muted-foreground h-full pt-5">
-              <Plus className="h-10 w-10 mb-2" />
-              <p className="text-sm font-medium">Add New Account</p>
-            </CardContent>
-          </Card>
-        </CreateAccountDrawer>
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <CreateAccountDrawer>
+            <Card className="h-full cursor-pointer border-dashed transition-colors hover:border-primary hover:bg-muted/40">
+              <CardContent className="flex min-h-40 h-full flex-col items-center justify-center pt-5 text-muted-foreground">
+                <Plus className="mb-2 h-10 w-10" />
+                <p className="text-sm font-medium">
+                  Add New Account
+                </p>
+              </CardContent>
+            </Card>
+          </CreateAccountDrawer>
 
-        {accounts.length > 0 &&
-          accounts.map((account) => (
-            <AccountCard key={account.id} account={account} />
+          {accounts.map((account) => (
+            <AccountCard
+              key={account.id}
+              account={account}
+              currentUserId={account.currentUserId}
+            />
           ))}
-
-      </div>
-
+        </div>
+      </section>
     </div>
   );
 }

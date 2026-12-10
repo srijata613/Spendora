@@ -1,49 +1,69 @@
+
 "use server";
 
 import { db } from "@/lib/prisma";
 import { auth } from "@clerk/nextjs/server";
-import { clerkClient } from "@clerk/nextjs/server";
 
 export async function deleteUserAccount() {
-  const { userId } = await auth();
+  const { userId: clerkUserId } = await auth();
 
-  if (!userId) {
+  if (!clerkUserId) {
     throw new Error("Unauthorized");
   }
 
-  // find user in database
-  const user = await db.user.findUnique({
-    where: { clerkUserId: userId },
-  });
+  const deletion = await db.$transaction(
+    async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { clerkUserId },
+        select: { id: true },
+      });
 
-  if (!user) {
-    throw new Error("User not found");
-  }
+      const existingRequest =
+        await tx.accountDeletionRequest.findUnique({
+          where: { clerkUserId },
+          select: { id: true },
+        });
 
-  // delete all related data
-  await db.transaction.deleteMany({
-    where: { userId: user.id },
-  });
+      // A repeated request remains safe if financial data
+      // was already deleted and Clerk cleanup is still pending.
+      if (!user) {
+        if (existingRequest) {
+          return {
+            requestId: existingRequest.id,
+            dataDeleted: true,
+          };
+        }
 
-  await db.account.deleteMany({
-    where: { userId: user.id },
-  });
+        throw new Error("User not found.");
+      }
 
-  await db.categoryBudget.deleteMany({
-    where: { userId: user.id },
-  });
+      const deletionRequest =
+        existingRequest ||
+        await tx.accountDeletionRequest.create({
+          data: {
+            clerkUserId,
+          },
+        });
 
-  await db.budget.deleteMany({
-    where: { userId: user.id },
-  });
+      // Related financial records are deleted through the
+      // existing User cascading relationships.
+      await tx.user.delete({
+        where: { id: user.id },
+      });
 
-  await db.user.delete({
-    where: { id: user.id },
-  });
+      return {
+        requestId: deletionRequest.id,
+        dataDeleted: true,
+      };
+    },
+    {
+      isolationLevel: "Serializable",
+    }
+  );
 
-  // delete user from Clerk
-  const clerk = await clerkClient();
-  await clerk.users.deleteUser(userId);
-
-  return { success: true };
+  return {
+    success: true,
+    dataDeleted: deletion.dataDeleted,
+    authenticationCleanupPending: true,
+  };
 }

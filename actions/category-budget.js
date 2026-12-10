@@ -1,9 +1,14 @@
+
 "use server";
 
 import { db } from "@/lib/prisma";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
+import {
+  convertAmount,
+  getExchangeRatesToBase,
+} from "@/lib/currency";
 
 const categoryBudgetInputSchema = z.object({
   category: z.string().trim().min(1).max(80),
@@ -17,18 +22,17 @@ const categoryBudgetInputSchema = z.object({
 async function getAuthenticatedUser() {
   const { userId } = await auth();
 
-  if (!userId) {
-    throw new Error("Unauthorized");
-  }
+  if (!userId) throw new Error("Unauthorized");
 
   const user = await db.user.findUnique({
     where: { clerkUserId: userId },
-    select: { id: true },
+    select: {
+      id: true,
+      baseCurrency: true,
+    },
   });
 
-  if (!user) {
-    throw new Error("User not found");
-  }
+  if (!user) throw new Error("User not found");
 
   return user;
 }
@@ -41,10 +45,55 @@ export async function getCategoryBudgets() {
     orderBy: { category: "asc" },
   });
 
-  return budgets.map((budget) => ({
-    ...budget,
-    amount: Number(budget.amount),
-  }));
+  const baseCurrency = user.baseCurrency || "USD";
+
+  if (budgets.length === 0) return [];
+
+  try {
+    const rateSet = await getExchangeRatesToBase(
+      baseCurrency,
+      budgets.map(
+        (budget) => budget.currency || baseCurrency
+      )
+    );
+
+    return budgets.map((budget) => {
+      const originalCurrency =
+        budget.currency || baseCurrency;
+
+      const originalAmount = Number(budget.amount);
+
+      return {
+        ...budget,
+        amount: convertAmount(
+          originalAmount,
+          originalCurrency,
+          baseCurrency,
+          rateSet
+        ),
+        currency: baseCurrency,
+        originalAmount,
+        originalCurrency,
+        rateDate: rateSet.rateDate,
+        conversionAvailable: true,
+      };
+    });
+  } catch (error) {
+    console.error(
+      "Category budget conversion unavailable:",
+      error
+    );
+
+    return budgets.map((budget) => ({
+      ...budget,
+      amount: null,
+      currency: baseCurrency,
+      originalAmount: Number(budget.amount),
+      originalCurrency: budget.currency || baseCurrency,
+      rateDate: null,
+      conversionAvailable: false,
+    }));
+  }
 }
 
 export async function updateCategoryBudget(id, amount) {
@@ -66,6 +115,7 @@ export async function updateCategoryBudget(id, amount) {
     },
     data: {
       amount: safeAmount,
+      currency: user.baseCurrency || "USD",
     },
   });
 
@@ -92,13 +142,13 @@ export async function updateCategoryBudget(id, amount) {
 
 export async function createCategoryBudget(data) {
   const user = await getAuthenticatedUser();
-
   const input = categoryBudgetInputSchema.parse(data ?? {});
 
   const created = await db.categoryBudget.create({
     data: {
       category: input.category,
       amount: input.amount,
+      currency: user.baseCurrency || "USD",
       userId: user.id,
     },
   });

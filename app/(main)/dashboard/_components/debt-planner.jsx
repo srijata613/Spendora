@@ -1,87 +1,113 @@
+
 "use client";
 
 import { deleteDebt } from "@/actions/debt";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import CreateDebtDrawer from "@/components/create-debt-drawer";
 import { Button } from "@/components/ui/button";
+import { formatCurrency } from "@/lib/currency-format";
 
-export default function DebtPlanner({ debts }) {
-
+export default function DebtPlanner({
+  debts = [],
+  currency = "USD",
+}) {
   const router = useRouter();
 
-  const totalDebt =
-    debts?.reduce((sum, debt) => sum + debt.balance, 0) || 0;
+  const allDebtsUseBaseCurrency = debts.every(
+    (debt) => (debt.currency || currency) === currency
+  );
+
+  const totalDebt = allDebtsUseBaseCurrency
+    ? debts.reduce(
+        (sum, debt) => sum + Number(debt.balance),
+        0
+      )
+    : null;
 
   const handleDelete = async (id) => {
-    const confirmDelete = confirm("Delete this debt?");
-    if (!confirmDelete) return;
+    if (!window.confirm("Delete this debt record?")) return;
 
-    await deleteDebt(id);
+    const result = await deleteDebt(id);
+
+    if (!result?.success) {
+      toast.error(result?.message || "Could not delete debt.");
+      return;
+    }
+
+    toast.success("Debt deleted.");
     router.refresh();
   };
 
   return (
-    <div className="bg-white border rounded-xl p-6">
-
-      {/* Updated Header */}
-      <div className="flex justify-between items-center mb-4">
+    <div className="rounded-xl border bg-card p-6">
+      <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg font-semibold">
           Debt Paydown Planner
         </h2>
 
-        <CreateDebtDrawer>
+        <CreateDebtDrawer currency={currency}>
           <Button variant="outline" size="sm">
             + Add Debt
           </Button>
         </CreateDebtDrawer>
       </div>
 
-      {!debts?.length ? (
+      {!debts.length ? (
         <div className="text-sm text-muted-foreground">
           No debts added yet.
         </div>
       ) : (
         <>
           <div className="space-y-3">
-
             {debts.map((debt) => (
               <div
                 key={debt.id}
-                className="flex justify-between items-center text-sm"
+                className="flex items-center justify-between gap-3 text-sm"
               >
-                <div>
+                <div className="min-w-0">
                   <p className="font-medium">{debt.name}</p>
-                  <p className="text-muted-foreground text-xs">
-                    {debt.interestRate}% interest
+
+                  <p className="text-xs text-muted-foreground">
+                    {debt.interestRate}% interest · Minimum payment{" "}
+                    {formatCurrency(
+                      debt.minimumPayment,
+                      debt.currency
+                    )}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex shrink-0 items-center gap-3">
                   <span className="font-medium">
-                    ${debt.balance.toFixed(2)}
+                    {formatCurrency(
+                      debt.balance,
+                      debt.currency
+                    )}
                   </span>
 
                   <button
+                    type="button"
                     onClick={() => handleDelete(debt.id)}
-                    className="text-red-500 text-xs hover:underline"
+                    className="text-xs text-red-500 hover:underline"
                   >
                     Delete
                   </button>
                 </div>
               </div>
             ))}
-
           </div>
 
-          <div className="border-t mt-4 pt-4 flex justify-between font-semibold">
+          <div className="mt-4 flex justify-between border-t pt-4 font-semibold">
             <span>Total Debt</span>
+
             <span className="text-red-500">
-              ${totalDebt.toFixed(2)}
+              {totalDebt === null
+                ? "Mixed-currency total unavailable"
+                : formatCurrency(totalDebt, currency)}
             </span>
           </div>
         </>
       )}
-
     </div>
   );
 }

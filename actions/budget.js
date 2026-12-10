@@ -1,110 +1,179 @@
+
 "use server";
 
 import { db } from "@/lib/prisma";
 import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import {
+  convertAmount,
+  getExchangeRatesToBase,
+} from "@/lib/currency";
 
-export async function getCurrentBudget(accountId) {
-  try {
-    const { userId } = await auth();
-    if (!userId) throw new Error("Unauthorized");
+const amountSchema = z.coerce
+  .number()
+  .finite()
+  .positive()
+  .max(9_999_999_999.99);
 
-    const user = await db.user.findUnique({
-      where: { clerkUserId: userId },
-    });
+async function getAuthenticatedUser() {
+  const { userId } = await auth();
 
-    if (!user) {
-      throw new Error("User not found");
-    }
+  if (!userId) throw new Error("Unauthorized");
 
-    // Just fetch the budget (no update/create here)
-    const budget = await db.budget.findFirst({
-      where: {
-        userId: user.id,
-      },
-    });
+  const user = await db.user.findUnique({
+    where: { clerkUserId: userId },
+    select: { id: true, baseCurrency: true },
+  });
 
-    // Get current month's expenses
-    const currentDate = new Date();
-    const startOfMonth = new Date(
-      currentDate.getFullYear(),
-      currentDate.getMonth(),
-      1
-    );
-    const endOfMonth = new Date(
-      currentDate.getFullYear(),
-      currentDate.getMonth() + 1,
-      0
-    );
+  if (!user) throw new Error("User not found");
 
-    const expenses = await db.transaction.aggregate({
+  return user;
+}
+
+export async function getCurrentBudget() {
+  const user = await getAuthenticatedUser();
+
+  const now = new Date();
+  const start = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    1
+  );
+  const end = new Date(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    1
+  );
+
+  const [budget, expenses] = await Promise.all([
+    db.budget.findUnique({
+      where: { userId: user.id },
+    }),
+    db.transaction.findMany({
       where: {
         userId: user.id,
         type: "EXPENSE",
+        status: "COMPLETED",
         date: {
-          gte: startOfMonth,
-          lte: endOfMonth,
+          gte: start,
+          lt: end,
         },
-        accountId,
       },
-      _sum: {
-        amount: true,
+      include: {
+        account: {
+          select: { currency: true },
+        },
       },
-    });
+    }),
+  ]);
+
+  const currency =
+    budget?.currency ||
+    user.baseCurrency ||
+    "USD";
+
+  const currencies = expenses.map(
+    (transaction) =>
+      transaction.account?.currency || currency
+  );
+
+  try {
+    const rateSet = await getExchangeRatesToBase(
+      currency,
+      currencies
+    );
+
+    const currentExpenses = expenses.reduce(
+      (sum, transaction) => {
+        const sourceCurrency =
+          transaction.account?.currency || currency;
+
+        return (
+          sum +
+          convertAmount(
+            Number(transaction.amount),
+            sourceCurrency,
+            currency,
+            rateSet
+          )
+        );
+      },
+      0
+    );
 
     return {
-      budget: budget ? budget.amount.toNumber() : 0,
-      currentExpenses: expenses._sum.amount
-      ? expenses._sum.amount.toNumber()
-      : 0,
+      budget: budget ? Number(budget.amount) : 0,
+      currentExpenses: Number(currentExpenses.toFixed(2)),
+      currency,
+      rateDate: rateSet.rateDate,
+      conversionAvailable: true,
     };
-  
   } catch (error) {
-    console.error("Error fetching budget:", error);
-    throw error;
+    console.error(
+      "Monthly budget currency conversion unavailable:",
+      error
+    );
+
+    return {
+      budget: budget ? Number(budget.amount) : 0,
+      currentExpenses: null,
+      currency,
+      rateDate: null,
+      conversionAvailable: false,
+      error:
+        "Current exchange rates are unavailable. Cross-currency budget totals are hidden.",
+    };
   }
 }
 
 export async function updateBudget(data) {
   try {
-    const { userId } = await auth();
-    if (!userId) throw new Error("Unauthorized");
+    const user = await getAuthenticatedUser();
+    const amount = amountSchema.parse(data?.amount);
 
-    const user = await db.user.findUnique({
-      where: { clerkUserId: userId },
-    });
+    const budget = await db.$transaction(async (tx) => {
+      // Preserve the currency already associated with an existing budget.
+      const existingBudget = await tx.budget.findUnique({
+        where: { userId: user.id },
+        select: { currency: true },
+      });
 
-    if (!user) throw new Error("User not found");
+      // New budgets use the user's current reporting currency.
+      const currency =
+        existingBudget?.currency ||
+        user.baseCurrency ||
+        "USD";
 
-    const numericAmount = Number(data.amount);
-
-    if (!numericAmount || numericAmount <= 0) {
-      throw new Error("Budget amount must be greater than 0");
-    }
-
-    const budget = await db.budget.upsert({
-      where: {
-        userId: user.id,
-      },
-      update: {
-        amount: numericAmount,
-      },
-      create: {
-        amount: numericAmount,
-        user: {
-          connect: { id: user.id },
+      return tx.budget.upsert({
+        where: { userId: user.id },
+        update: {
+          amount,
+          currency,
         },
-      },
+        create: {
+          amount,
+          currency,
+          userId: user.id,
+        },
+      });
     });
 
     revalidatePath("/dashboard");
 
     return {
       success: true,
-      data: { ...budget, amount: budget.amount.toNumber() },
+      data: {
+        ...budget,
+        amount: Number(budget.amount),
+      },
     };
   } catch (error) {
     console.error("Error updating budget:", error);
-    return { success: false, error: error.message };
+
+    return {
+      success: false,
+      error: error.message || "Could not update budget.",
+    };
   }
 }

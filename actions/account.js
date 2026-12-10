@@ -91,6 +91,7 @@ export async function getAccountWithTransactions(accountId) {
   };
 }
 
+
 export async function bulkDeleteTransactions(transactionIds) {
   const user = await getAuthenticatedUser();
 
@@ -103,7 +104,7 @@ export async function bulkDeleteTransactions(transactionIds) {
   const uniqueIds = [...new Set(ids)];
 
   try {
-    const deletedAccountIds = await db.$transaction(async (tx) => {
+    const affectedAccountIds = await db.$transaction(async (tx) => {
       const transactions = await tx.transaction.findMany({
         where: {
           id: { in: uniqueIds },
@@ -114,29 +115,21 @@ export async function bulkDeleteTransactions(transactionIds) {
           accountId: true,
           type: true,
           amount: true,
+          status: true,
+          updatedAt: true,
         },
       });
 
       if (transactions.length === 0) return [];
 
-      const balanceChangesInCents = new Map();
+      // Keep track of every affected account, including accounts
+      // containing only PENDING or FAILED transactions.
+      const accountIds = [
+        ...new Set(transactions.map((transaction) => transaction.accountId)),
+      ];
 
-      for (const transaction of transactions) {
-        const cents = Math.round(
-          Number(transaction.amount) * 100
-        );
-
-        const reversal =
-          transaction.type === "EXPENSE" ? cents : -cents;
-
-        balanceChangesInCents.set(
-          transaction.accountId,
-          (balanceChangesInCents.get(transaction.accountId) || 0)
-            + reversal
-        );
-      }
-
-      for (const [accountId, cents] of balanceChangesInCents.entries()) {
+      // Verify access to every affected account.
+      for (const accountId of accountIds) {
         const accessibleAccount = await tx.account.findFirst({
           where: canAccessAccountWhere(accountId, user.id),
           select: { id: true },
@@ -147,32 +140,69 @@ export async function bulkDeleteTransactions(transactionIds) {
             "You no longer have access to one of these accounts."
           );
         }
+      }
 
+      // Only COMPLETED transactions have affected account balances.
+      const balanceChangesInCents = new Map();
+
+      for (const transaction of transactions) {
+        if (transaction.status !== "COMPLETED") {
+          continue;
+        }
+
+        const cents = Math.round(
+          (Number(transaction.amount) + Number.EPSILON) * 100
+        );
+
+        const reversal =
+          transaction.type === "EXPENSE" ? cents : -cents;
+
+        balanceChangesInCents.set(
+          transaction.accountId,
+          (balanceChangesInCents.get(transaction.accountId) || 0) +
+            reversal
+        );
+      }
+
+      // Reverse the balance effects of completed transactions.
+      for (const [accountId, cents] of balanceChangesInCents.entries()) {
         await tx.account.update({
           where: { id: accountId },
           data: {
             balance: {
-              increment: cents / 100,
+              increment: (cents / 100).toFixed(2),
             },
           },
         });
       }
 
-      await tx.transaction.deleteMany({
+      // Delete only the exact transaction versions we originally read.
+      // If another request edited or deleted any transaction meanwhile,
+      // the count check below fails and the entire DB transaction rolls back.
+      const deleteResult = await tx.transaction.deleteMany({
         where: {
-          id: {
-            in: transactions.map((item) => item.id),
-          },
           userId: user.id,
+          OR: transactions.map((transaction) => ({
+            id: transaction.id,
+            updatedAt: transaction.updatedAt,
+          })),
         },
       });
 
-      return [...balanceChangesInCents.keys()];
+      if (deleteResult.count !== transactions.length) {
+        throw new Error(
+          "Some selected transactions changed or were deleted while this request was running. No changes were applied. Refresh and try again."
+        );
+      }
+
+      return accountIds;
     });
 
     revalidatePath("/dashboard");
 
-    for (const accountId of deletedAccountIds) {
+    // Refresh every affected account, including those where deleted
+    // transactions were PENDING or FAILED.
+    for (const accountId of affectedAccountIds) {
       revalidatePath(`/account/${accountId}`);
     }
 
@@ -186,6 +216,7 @@ export async function bulkDeleteTransactions(transactionIds) {
     };
   }
 }
+
 
 export async function updateDefaultAccount(accountId) {
   const user = await getAuthenticatedUser();

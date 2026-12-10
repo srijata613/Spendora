@@ -1,13 +1,18 @@
+
 "use server";
 
 import { getDashboardData } from "@/actions/dashboard";
 import { detectSpendingAnomalies } from "@/lib/ai/anomaly-detector";
 
 export async function getAnomalyInsights() {
-
   const dashboardData = await getDashboardData();
 
-  const transactions = dashboardData?.transactions || [];
+  if (!dashboardData?.conversionAvailable) {
+    return [];
+  }
 
-  return detectSpendingAnomalies(transactions);
+  return detectSpendingAnomalies(
+    dashboardData.transactions || [],
+    dashboardData.baseCurrency || "USD"
+  );
 }
