@@ -2,20 +2,32 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+Security fixes are applied to the current main branch.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+Older snapshots and releases may contain known vulnerabilities
+and should be upgraded before deployment.
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+Please report suspected vulnerabilities privately to the
+repository maintainers rather than posting exploit details
+in a public issue.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Include:
+- The affected route or component
+- The potential impact
+- Reproducible steps
+
+Do not include real user data, API keys, session tokens,
+or database credentials.
+
+## Security Practices
+
+- Keep .env.local and all secrets out of version control.
+- Run npm audit after dependency changes.
+- Review breaking-change notices before applying fixes.
+- Never expose demo seed, test-email, or administrative
+  mutation endpoints without authentication and authorization.
+- Enforce user and account ownership inside server actions
+  and route handlers.
+- Client-side hiding is not authorization.

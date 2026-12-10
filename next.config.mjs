@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  reactCompiler: true,
+
   images: {
     remotePatterns: [
       {
@@ -13,10 +15,7 @@ const nextConfig = {
     serverActions: {
       bodySizeLimit: "5mb",
     },
-
-  /* config options here */
-  reactCompiler: true,
-},
+  },
 };
 
 export default nextConfig;

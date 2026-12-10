@@ -126,7 +126,7 @@ export default function Home() {
             </div>
 
             <p className="text-gray-600">
-              "{testimonial.quote}"
+              &quot;{testimonial.quote}&quot;
             </p>
           </CardContent>
         </Card>

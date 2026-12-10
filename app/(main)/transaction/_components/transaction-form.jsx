@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
-import { useForm } from "react-hook-form";
+import { useCallback, useEffect } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CalendarIcon, Loader2 } from "lucide-react";
 import { format } from "date-fns";
@@ -45,7 +45,7 @@ export function AddTransactionForm({
     register,
     handleSubmit,
     formState: { errors },
-    watch,
+    control,
     setValue,
     getValues,
     reset,
@@ -94,19 +94,25 @@ export function AddTransactionForm({
     }
   };
 
-  const handleScanComplete = (scannedData) => {
-    if (scannedData) {
-      setValue("amount", scannedData.amount.toString());
-      setValue("date", new Date(scannedData.date));
-      if (scannedData.description) {
-        setValue("description", scannedData.description);
+  const handleScanComplete = useCallback(
+    (scannedData) => {
+      if (scannedData) {
+        setValue("amount", scannedData.amount.toString());
+        setValue("date", new Date(scannedData.date));
+
+        if (scannedData.description) {
+          setValue("description", scannedData.description);
+        }
+
+        if (scannedData.category) {
+          setValue("category", scannedData.category);
+        }
+
+        toast.success("Receipt scanned successfully");
       }
-      if (scannedData.category) {
-        setValue("category", scannedData.category);
-      }
-      toast.success("Receipt scanned successfully");
-    }
-  };
+    },
+    [setValue]
+  );
 
   useEffect(() => {
     if (transactionResult?.success && !transactionLoading) {
@@ -115,14 +121,26 @@ export function AddTransactionForm({
           ? "Transaction updated successfully"
           : "Transaction created successfully"
       );
+
       reset();
       router.push(`/account/${transactionResult.data.accountId}`);
     }
-  }, [transactionResult, transactionLoading, editMode]);
+  }, [transactionResult, transactionLoading, editMode, reset, router]);
 
-  const type = watch("type");
-  const isRecurring = watch("isRecurring");
-  const date = watch("date");
+  const type = useWatch({
+    control,
+    name: "type",
+  });
+
+  const isRecurring = useWatch({
+    control,
+    name: "isRecurring",
+  });
+
+  const date = useWatch({
+    control,
+    name: "date",
+  });
 
   const filteredCategories = categories.filter(
     (category) => category.type === type
@@ -136,18 +154,21 @@ export function AddTransactionForm({
       {/* Type */}
       <div className="space-y-2">
         <label className="text-sm font-medium">Type</label>
+
         <Select
           onValueChange={(value) => setValue("type", value)}
-          defaultValue={type}
+          value={type}
         >
           <SelectTrigger>
             <SelectValue placeholder="Select type" />
           </SelectTrigger>
+
           <SelectContent>
             <SelectItem value="EXPENSE">Expense</SelectItem>
             <SelectItem value="INCOME">Income</SelectItem>
           </SelectContent>
         </Select>
+
         {errors.type && (
           <p className="text-sm text-red-500">{errors.type.message}</p>
         )}
@@ -157,12 +178,14 @@ export function AddTransactionForm({
       <div className="grid gap-6 md:grid-cols-2">
         <div className="space-y-2">
           <label className="text-sm font-medium">Amount</label>
+
           <Input
             type="number"
             step="0.01"
             placeholder="0.00"
             {...register("amount")}
           />
+
           {errors.amount && (
             <p className="text-sm text-red-500">{errors.amount.message}</p>
           )}
@@ -170,6 +193,7 @@ export function AddTransactionForm({
 
         <div className="space-y-2">
           <label className="text-sm font-medium">Account</label>
+
           <Select
             onValueChange={(value) => setValue("accountId", value)}
             defaultValue={getValues("accountId")}
@@ -177,12 +201,14 @@ export function AddTransactionForm({
             <SelectTrigger>
               <SelectValue placeholder="Select account" />
             </SelectTrigger>
+
             <SelectContent>
               {accounts.map((account) => (
                 <SelectItem key={account.id} value={account.id}>
                   {account.name} (${parseFloat(account.balance).toFixed(2)})
                 </SelectItem>
               ))}
+
               <CreateAccountDrawer>
                 <Button
                   variant="ghost"
@@ -193,8 +219,11 @@ export function AddTransactionForm({
               </CreateAccountDrawer>
             </SelectContent>
           </Select>
+
           {errors.accountId && (
-            <p className="text-sm text-red-500">{errors.accountId.message}</p>
+            <p className="text-sm text-red-500">
+              {errors.accountId.message}
+            </p>
           )}
         </div>
       </div>
@@ -202,6 +231,7 @@ export function AddTransactionForm({
       {/* Category */}
       <div className="space-y-2">
         <label className="text-sm font-medium">Category</label>
+
         <Select
           onValueChange={(value) => setValue("category", value)}
           defaultValue={getValues("category")}
@@ -209,6 +239,7 @@ export function AddTransactionForm({
           <SelectTrigger>
             <SelectValue placeholder="Select category" />
           </SelectTrigger>
+
           <SelectContent>
             {filteredCategories.map((category) => (
               <SelectItem key={category.id} value={category.id}>
@@ -217,6 +248,7 @@ export function AddTransactionForm({
             ))}
           </SelectContent>
         </Select>
+
         {errors.category && (
           <p className="text-sm text-red-500">{errors.category.message}</p>
         )}
@@ -225,6 +257,7 @@ export function AddTransactionForm({
       {/* Date */}
       <div className="space-y-2">
         <label className="text-sm font-medium">Date</label>
+
         <Popover>
           <PopoverTrigger asChild>
             <Button
@@ -235,21 +268,25 @@ export function AddTransactionForm({
               )}
             >
               {date ? format(date, "PPP") : <span>Pick a date</span>}
+
               <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
             </Button>
           </PopoverTrigger>
+
           <PopoverContent className="w-auto p-0" align="start">
             <Calendar
               mode="single"
               selected={date}
-              onSelect={(date) => setValue("date", date)}
-              disabled={(date) =>
-                date > new Date() || date < new Date("1900-01-01")
+              onSelect={(selectedDate) => setValue("date", selectedDate)}
+              disabled={(calendarDate) =>
+                calendarDate > new Date() ||
+                calendarDate < new Date("1900-01-01")
               }
               initialFocus
             />
           </PopoverContent>
         </Popover>
+
         {errors.date && (
           <p className="text-sm text-red-500">{errors.date.message}</p>
         )}
@@ -258,37 +295,56 @@ export function AddTransactionForm({
       {/* Description */}
       <div className="space-y-2">
         <label className="text-sm font-medium">Description</label>
-        <Input placeholder="Enter description" {...register("description")} />
+
+        <Input
+          placeholder="Enter description"
+          {...register("description")}
+        />
+
         {errors.description && (
-          <p className="text-sm text-red-500">{errors.description.message}</p>
+          <p className="text-sm text-red-500">
+            {errors.description.message}
+          </p>
         )}
       </div>
 
       {/* Recurring Toggle */}
       <div className="flex flex-row items-center justify-between rounded-lg border p-4">
         <div className="space-y-0.5">
-          <label className="text-base font-medium">Recurring Transaction</label>
+          <label className="text-base font-medium">
+            Recurring Transaction
+          </label>
+
           <div className="text-sm text-muted-foreground">
             Set up a recurring schedule for this transaction
           </div>
         </div>
+
         <Switch
-          checked={isRecurring}
-          onCheckedChange={(checked) => setValue("isRecurring", checked)}
+          checked={Boolean(isRecurring)}
+          onCheckedChange={(checked) =>
+            setValue("isRecurring", checked)
+          }
         />
       </div>
 
       {/* Recurring Interval */}
       {isRecurring && (
         <div className="space-y-2">
-          <label className="text-sm font-medium">Recurring Interval</label>
+          <label className="text-sm font-medium">
+            Recurring Interval
+          </label>
+
           <Select
-            onValueChange={(value) => setValue("recurringInterval", value)}
+            onValueChange={(value) =>
+              setValue("recurringInterval", value)
+            }
             defaultValue={getValues("recurringInterval")}
           >
             <SelectTrigger>
               <SelectValue placeholder="Select interval" />
             </SelectTrigger>
+
             <SelectContent>
               <SelectItem value="DAILY">Daily</SelectItem>
               <SelectItem value="WEEKLY">Weekly</SelectItem>
@@ -296,6 +352,7 @@ export function AddTransactionForm({
               <SelectItem value="YEARLY">Yearly</SelectItem>
             </SelectContent>
           </Select>
+
           {errors.recurringInterval && (
             <p className="text-sm text-red-500">
               {errors.recurringInterval.message}
@@ -314,7 +371,12 @@ export function AddTransactionForm({
         >
           Cancel
         </Button>
-        <Button type="submit" className="w-lg" disabled={transactionLoading}>
+
+        <Button
+          type="submit"
+          className="w-lg"
+          disabled={transactionLoading}
+        >
           {transactionLoading ? (
             <>
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />

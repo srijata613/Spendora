@@ -3,6 +3,7 @@
 import { ArrowUpRight, ArrowDownRight, Trash2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { useEffect } from "react";
+import Image from "next/image";
 import useFetch from "@/hooks/use-fetch";
 import {
   Card,
@@ -17,7 +18,16 @@ import { deleteAccount } from "@/actions/delete-account";
 import { toast } from "sonner";
 
 export function AccountCard({ account, currentUserId }) {
-  const { name, type, balance, currency, id, isDefault, userId, members } = account;
+  const {
+    name,
+    type,
+    balance,
+    currency,
+    id,
+    isDefault,
+    userId,
+    members,
+  } = account;
 
   const {
     loading: updateDefaultLoading,
@@ -84,7 +94,6 @@ export function AccountCard({ account, currentUserId }) {
 
   return (
     <Card className="hover:shadow-md transition-shadow group relative">
-
       {/* Delete button */}
       <Trash2
         onClick={handleDelete}
@@ -92,9 +101,7 @@ export function AccountCard({ account, currentUserId }) {
       />
 
       <Link href={`/account/${id}`} className="block">
-
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 pr-8">
-
           <div className="flex items-center gap-2">
             <CardTitle className="text-sm font-medium capitalize">
               {name}
@@ -113,11 +120,9 @@ export function AccountCard({ account, currentUserId }) {
             onClick={handleDefaultChange}
             disabled={updateDefaultLoading}
           />
-
         </CardHeader>
 
         <CardContent>
-
           <div className="text-2xl font-bold">
             {currency || "USD"} {parseFloat(balance).toFixed(2)}
           </div>
@@ -130,20 +135,26 @@ export function AccountCard({ account, currentUserId }) {
           {members?.length > 1 && (
             <div className="flex mt-3 -space-x-2">
               {members.slice(0, 4).map((m) => (
-                <img
+                <Image
                   key={m.id}
                   src={m.user.imageUrl || "/avatar.png"}
+                  alt={
+                    m.user.email
+                      ? `Avatar of ${m.user.email}`
+                      : "Account member avatar"
+                  }
+                  width={24}
+                  height={24}
+                  unoptimized
                   className="w-6 h-6 rounded-full border"
                   title={m.user.email}
                 />
               ))}
             </div>
           )}
-
         </CardContent>
 
         <CardFooter className="flex justify-between text-sm text-muted-foreground">
-
           <div className="flex items-center">
             <ArrowUpRight className="mr-1 h-4 w-4 text-green-500" />
             Income
@@ -153,11 +164,8 @@ export function AccountCard({ account, currentUserId }) {
             <ArrowDownRight className="mr-1 h-4 w-4 text-red-500" />
             Expense
           </div>
-
         </CardFooter>
-
       </Link>
-
     </Card>
   );
 }
