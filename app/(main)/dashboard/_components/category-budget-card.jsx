@@ -1,53 +1,98 @@
+
 "use client";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Pencil } from "lucide-react";
 import EditCategoryBudgetDrawer from "@/components/edit-category-budget-drawer";
+import { formatCurrency } from "@/lib/currency-format";
 
-export default function CategoryBudgetCard({ budget, spent, limit, rollover }) {
+export default function CategoryBudgetCard({
+  budget,
+  spent,
+  limit,
+  rollover = 0,
+}) {
+  const hasVerifiedLimit =
+    budget.conversionAvailable !== false &&
+    limit !== null &&
+    Number.isFinite(Number(limit));
 
-  const percent = limit ? Math.min((spent / limit) * 100, 100) : 0;
-// determine bar color
-let barColor = "bg-green-500";
+  const hasVerifiedSpent =
+    spent !== null &&
+    spent !== undefined &&
+    Number.isFinite(Number(spent));
 
-if (percent >= 90) barColor = "bg-red-500";
-else if (percent >= 70) barColor = "bg-yellow-500";
+  const safeLimit = hasVerifiedLimit ? Number(limit) : 0;
+  const safeSpent = hasVerifiedSpent ? Number(spent) : 0;
+
+  const percent =
+    hasVerifiedLimit && hasVerifiedSpent && safeLimit > 0
+      ? Math.min((safeSpent / safeLimit) * 100, 100)
+      : 0;
+
+  const barColor =
+    percent >= 90
+      ? "bg-red-500"
+      : percent >= 70
+        ? "bg-amber-500"
+        : "bg-green-500";
+
+  const currency = budget.currency || "USD";
 
   return (
     <Card>
-      <CardContent className="pt-5 space-y-3">
-
-        <div className="flex justify-between items-center">
-
+      <CardContent className="space-y-3 pt-5">
+        <div className="flex items-center justify-between">
           <span className="font-medium">{budget.category}</span>
 
           <EditCategoryBudgetDrawer budget={budget}>
-            <Pencil className="h-4 w-4 cursor-pointer text-muted-foreground hover:text-black" />
+            <button
+              type="button"
+              aria-label={`Edit ${budget.category} budget`}
+              className="rounded-md p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
           </EditCategoryBudgetDrawer>
-
         </div>
 
-        {/* spent / limit */}
         <div className="flex justify-between text-sm text-muted-foreground">
-          <span>${spent}</span>
-          <span>${limit}</span>
+          <span>
+            {hasVerifiedSpent
+              ? `${formatCurrency(safeSpent, currency)} spent`
+              : "Spending unavailable"}
+          </span>
+
+          <span>
+            {hasVerifiedLimit
+              ? formatCurrency(safeLimit, currency)
+              : "Limit unavailable"}
+          </span>
         </div>
 
-        {/* rollover indicator */}
-        {rollover > 0 && (
-          <div className="text-xs text-green-600 font-medium">
-            +${rollover} rollover
-          </div>
+        {!hasVerifiedLimit && (
+          <p className="text-xs text-amber-700">
+            Exchange rates could not be verified. Edit this limit
+            to save it in {currency}.
+          </p>
         )}
 
-        {/* progress bar */}
-        <div className="w-full bg-gray-200 rounded h-2">
-          <div
-            className={`${barColor} h-2 rounded transition-all`}
-            style={{ width: `${percent}%` }}
-          />
-        </div>
+        {hasVerifiedLimit &&
+          hasVerifiedSpent &&
+          rollover > 0 && (
+            <div className="text-xs font-medium text-green-600">
+              {formatCurrency(rollover, currency)} rollover
+            </div>
+          )}
 
+        {hasVerifiedLimit && hasVerifiedSpent && (
+          <div className="h-2 w-full rounded bg-muted">
+            <div
+              className={`h-2 rounded transition-all ${barColor}`}
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+        )}
       </CardContent>
     </Card>
   );

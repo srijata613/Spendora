@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useCallback, useEffect } from "react";
@@ -30,6 +31,24 @@ import { cn } from "@/lib/utils";
 import { createTransaction, updateTransaction } from "@/actions/transaction";
 import { transactionSchema } from "@/app/lib/schema";
 import { ReceiptScanner } from "./recipt-scanner";
+
+function formatCurrency(amount, currency = "USD") {
+  const numericAmount = Number(amount);
+
+  if (!Number.isFinite(numericAmount)) {
+    return "—";
+  }
+
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(numericAmount);
+  } catch {
+    return `${currency} ${numericAmount.toFixed(2)}`;
+  }
+}
 
 export function AddTransactionForm({
   accounts,
@@ -69,7 +88,7 @@ export function AddTransactionForm({
             type: "EXPENSE",
             amount: "",
             description: "",
-            accountId: accounts.find((ac) => ac.isDefault)?.id,
+            accountId: accounts.find((account) => account.isDefault)?.id,
             date: new Date(),
             isRecurring: false,
           },
@@ -97,15 +116,28 @@ export function AddTransactionForm({
   const handleScanComplete = useCallback(
     (scannedData) => {
       if (scannedData) {
-        setValue("amount", scannedData.amount.toString());
-        setValue("date", new Date(scannedData.date));
+        setValue("amount", scannedData.amount.toString(), {
+          shouldValidate: true,
+          shouldDirty: true,
+        });
+
+        setValue("date", new Date(scannedData.date), {
+          shouldValidate: true,
+          shouldDirty: true,
+        });
 
         if (scannedData.description) {
-          setValue("description", scannedData.description);
+          setValue("description", scannedData.description, {
+            shouldValidate: true,
+            shouldDirty: true,
+          });
         }
 
         if (scannedData.category) {
-          setValue("category", scannedData.category);
+          setValue("category", scannedData.category, {
+            shouldValidate: true,
+            shouldDirty: true,
+          });
         }
 
         toast.success("Receipt scanned successfully");
@@ -142,21 +174,38 @@ export function AddTransactionForm({
     name: "date",
   });
 
+  const selectedAccountId = useWatch({
+    control,
+    name: "accountId",
+  });
+
+  const selectedAccount = accounts.find(
+    (account) => account.id === selectedAccountId
+  );
+
+  const selectedCurrency = selectedAccount?.currency || "USD";
+
   const filteredCategories = categories.filter(
     (category) => category.type === type
   );
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-      {/* Receipt Scanner - Only show in create mode */}
-      {!editMode && <ReceiptScanner onScanComplete={handleScanComplete} />}
+      {!editMode && (
+        <ReceiptScanner onScanComplete={handleScanComplete} />
+      )}
 
       {/* Type */}
       <div className="space-y-2">
         <label className="text-sm font-medium">Type</label>
 
         <Select
-          onValueChange={(value) => setValue("type", value)}
+          onValueChange={(value) =>
+            setValue("type", value, {
+              shouldValidate: true,
+              shouldDirty: true,
+            })
+          }
           value={type}
         >
           <SelectTrigger>
@@ -177,17 +226,29 @@ export function AddTransactionForm({
       {/* Amount and Account */}
       <div className="grid gap-6 md:grid-cols-2">
         <div className="space-y-2">
-          <label className="text-sm font-medium">Amount</label>
+          <label className="text-sm font-medium">
+            Amount ({selectedCurrency})
+          </label>
 
           <Input
             type="number"
+            min="0"
             step="0.01"
-            placeholder="0.00"
+            placeholder={`0.00 ${selectedCurrency}`}
             {...register("amount")}
           />
 
           {errors.amount && (
-            <p className="text-sm text-red-500">{errors.amount.message}</p>
+            <p className="text-sm text-red-500">
+              {errors.amount.message}
+            </p>
+          )}
+
+          {selectedAccount && (
+            <p className="text-xs text-muted-foreground">
+              This transaction will be recorded in{" "}
+              {selectedCurrency}.
+            </p>
           )}
         </div>
 
@@ -195,8 +256,13 @@ export function AddTransactionForm({
           <label className="text-sm font-medium">Account</label>
 
           <Select
-            onValueChange={(value) => setValue("accountId", value)}
-            defaultValue={getValues("accountId")}
+            onValueChange={(value) =>
+              setValue("accountId", value, {
+                shouldValidate: true,
+                shouldDirty: true,
+              })
+            }
+            value={selectedAccountId || ""}
           >
             <SelectTrigger>
               <SelectValue placeholder="Select account" />
@@ -205,7 +271,12 @@ export function AddTransactionForm({
             <SelectContent>
               {accounts.map((account) => (
                 <SelectItem key={account.id} value={account.id}>
-                  {account.name} (${parseFloat(account.balance).toFixed(2)})
+                  {account.name} (
+                  {formatCurrency(
+                    account.balance,
+                    account.currency || "USD"
+                  )}
+                  )
                 </SelectItem>
               ))}
 
@@ -233,8 +304,13 @@ export function AddTransactionForm({
         <label className="text-sm font-medium">Category</label>
 
         <Select
-          onValueChange={(value) => setValue("category", value)}
-          defaultValue={getValues("category")}
+          onValueChange={(value) =>
+            setValue("category", value, {
+              shouldValidate: true,
+              shouldDirty: true,
+            })
+          }
+          value={getValues("category") || ""}
         >
           <SelectTrigger>
             <SelectValue placeholder="Select category" />
@@ -250,7 +326,9 @@ export function AddTransactionForm({
         </Select>
 
         {errors.category && (
-          <p className="text-sm text-red-500">{errors.category.message}</p>
+          <p className="text-sm text-red-500">
+            {errors.category.message}
+          </p>
         )}
       </div>
 
@@ -277,7 +355,12 @@ export function AddTransactionForm({
             <Calendar
               mode="single"
               selected={date}
-              onSelect={(selectedDate) => setValue("date", selectedDate)}
+              onSelect={(selectedDate) =>
+                setValue("date", selectedDate, {
+                  shouldValidate: true,
+                  shouldDirty: true,
+                })
+              }
               disabled={(calendarDate) =>
                 calendarDate > new Date() ||
                 calendarDate < new Date("1900-01-01")
@@ -323,7 +406,10 @@ export function AddTransactionForm({
         <Switch
           checked={Boolean(isRecurring)}
           onCheckedChange={(checked) =>
-            setValue("isRecurring", checked)
+            setValue("isRecurring", checked, {
+              shouldValidate: true,
+              shouldDirty: true,
+            })
           }
         />
       </div>
@@ -337,9 +423,12 @@ export function AddTransactionForm({
 
           <Select
             onValueChange={(value) =>
-              setValue("recurringInterval", value)
+              setValue("recurringInterval", value, {
+                shouldValidate: true,
+                shouldDirty: true,
+              })
             }
-            defaultValue={getValues("recurringInterval")}
+            value={getValues("recurringInterval") || ""}
           >
             <SelectTrigger>
               <SelectValue placeholder="Select interval" />

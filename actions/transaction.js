@@ -1,6 +1,8 @@
+
 "use server";
 
 import { auth } from "@clerk/nextjs/server";
+import { addRecurringInterval } from "@/lib/recurrence";
 import { db } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { GoogleGenerativeAI } from "@google/generative-ai";
@@ -78,6 +80,7 @@ const transactionFiltersSchema = z
 
     endDate: z.coerce.date().optional(),
   })
+  .strict()
   .superRefine((filters, ctx) => {
     if (
       filters.startDate &&
@@ -92,13 +95,36 @@ const transactionFiltersSchema = z
     }
   });
 
+const transactionIdSchema = z.string().uuid();
+
 const serializeTransaction = (transaction) => ({
   ...transaction,
   amount: Number(transaction.amount),
 });
 
-const getSignedAmount = (type, amount) =>
-  type === "EXPENSE" ? -Number(amount) : Number(amount);
+const toCents = (amount) => {
+  const value = Number(amount);
+
+  if (!Number.isFinite(value)) {
+    throw new Error("Transaction amount must be a valid number.");
+  }
+
+  return Math.round((value + Number.EPSILON) * 100);
+};
+
+const getSignedAmountCents = (type, amount) => {
+  const cents = toCents(amount);
+
+  return type === "EXPENSE" ? -cents : cents;
+};
+
+const centsToDecimalString = (cents) => {
+  if (!Number.isSafeInteger(cents)) {
+    throw new Error("Invalid account balance adjustment.");
+  }
+
+  return (cents / 100).toFixed(2);
+};
 
 async function getAuthenticatedUser() {
   const { userId } = await auth();
@@ -135,6 +161,46 @@ async function findWritableAccount(client, accountId, userId) {
       ],
     },
   });
+}
+
+function validateReceiptSignature(buffer, mimeType) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) {
+    return false;
+  }
+
+  if (mimeType === "image/jpeg") {
+    return (
+      buffer[0] === 0xff &&
+      buffer[1] === 0xd8 &&
+      buffer[2] === 0xff
+    );
+  }
+
+  if (mimeType === "image/png") {
+    return (
+      buffer.subarray(0, 8).equals(
+        Buffer.from([
+          0x89,
+          0x50,
+          0x4e,
+          0x47,
+          0x0d,
+          0x0a,
+          0x1a,
+          0x0a,
+        ])
+      )
+    );
+  }
+
+  if (mimeType === "image/webp") {
+    return (
+      buffer.toString("ascii", 0, 4) === "RIFF" &&
+      buffer.toString("ascii", 8, 12) === "WEBP"
+    );
+  }
+
+  return false;
 }
 
 // CREATE TRANSACTION
@@ -183,10 +249,19 @@ export async function createTransaction(data) {
           : "other-expense";
     }
 
-    const balanceChange = getSignedAmount(
+    // Newly created transactions are completed by default.
+    // Therefore, they immediately affect the account balance.
+    const balanceChange = getSignedAmountCents(
       input.type,
       input.amount
     );
+
+    const nextRecurringDate = input.isRecurring
+      ? addRecurringInterval(
+          input.date,
+          input.recurringInterval
+        )
+      : null;
 
     const transaction = await db.$transaction(async (tx) => {
       const account = await findWritableAccount(
@@ -215,12 +290,11 @@ export async function createTransaction(data) {
             ? input.recurringInterval
             : null,
 
-          nextRecurringDate: input.isRecurring
-            ? calculateNextRecurringDate(
-                input.date,
-                input.recurringInterval
-              )
-            : null,
+          nextRecurringDate,
+
+          lastProcessed: null,
+
+          status: "COMPLETED",
 
           userId: user.id,
           accountId: account.id,
@@ -231,7 +305,7 @@ export async function createTransaction(data) {
         where: { id: account.id },
         data: {
           balance: {
-            increment: balanceChange,
+            increment: centsToDecimalString(balanceChange),
           },
         },
       });
@@ -261,7 +335,7 @@ export async function createTransaction(data) {
 export async function getTransaction(id) {
   const { user } = await getAuthenticatedUser();
 
-  const safeId = z.string().uuid().parse(id);
+  const safeId = transactionIdSchema.parse(id);
 
   const transaction = await db.transaction.findFirst({
     where: {
@@ -282,11 +356,18 @@ export async function getTransaction(id) {
 export async function updateTransaction(id, data) {
   const { user } = await getAuthenticatedUser();
 
-  const safeId = z.string().uuid().parse(id);
+  const safeId = transactionIdSchema.parse(id);
 
   const input = transactionInputSchema.parse(data ?? {});
 
   try {
+    const nextRecurringDate = input.isRecurring
+      ? addRecurringInterval(
+          input.date,
+          input.recurringInterval
+        )
+      : null;
+
     const transaction = await db.$transaction(async (tx) => {
       const original = await tx.transaction.findFirst({
         where: {
@@ -332,48 +413,33 @@ export async function updateTransaction(id, data) {
             : "other-expense";
       }
 
-      const oldBalanceChange = getSignedAmount(
-        original.type,
-        original.amount
-      );
+      // Only COMPLETED transactions affect account balances.
+      const wasCompleted =
+        original.status === "COMPLETED";
 
-      const newBalanceChange = getSignedAmount(
-        input.type,
-        input.amount
-      );
+      const oldBalanceChange = wasCompleted
+        ? getSignedAmountCents(
+            original.type,
+            original.amount
+          )
+        : 0;
 
-      if (original.accountId === targetAccount.id) {
-        await tx.account.update({
-          where: { id: targetAccount.id },
-          data: {
-            balance: {
-              increment:
-                newBalanceChange - oldBalanceChange,
-            },
-          },
-        });
-      } else {
-        await tx.account.update({
-          where: { id: original.accountId },
-          data: {
-            balance: {
-              increment: -oldBalanceChange,
-            },
-          },
-        });
+      const newBalanceChange = wasCompleted
+        ? getSignedAmountCents(
+            input.type,
+            input.amount
+          )
+        : 0;
 
-        await tx.account.update({
-          where: { id: targetAccount.id },
-          data: {
-            balance: {
-              increment: newBalanceChange,
-            },
-          },
-        });
-      }
-
-      const updated = await tx.transaction.update({
-        where: { id: safeId },
+      // Optimistic concurrency check:
+      // Prevent two simultaneous edits from applying the same
+      // balance adjustment more than once.
+      const updateResult = await tx.transaction.updateMany({
+        where: {
+          id: safeId,
+          userId: user.id,
+          updatedAt: original.updatedAt,
+        },
         data: {
           type: input.type,
           amount: input.amount,
@@ -388,14 +454,68 @@ export async function updateTransaction(id, data) {
             ? input.recurringInterval
             : null,
 
-          nextRecurringDate: input.isRecurring
-            ? calculateNextRecurringDate(
-                input.date,
-                input.recurringInterval
-              )
-            : null,
+          nextRecurringDate,
+
+          lastProcessed: null,
         },
       });
+
+      if (updateResult.count !== 1) {
+        throw new Error(
+          "This transaction was modified elsewhere. Refresh and try again."
+        );
+      }
+
+      // Adjust balances only if the original transaction had
+      // already affected an account balance.
+      if (original.accountId === targetAccount.id) {
+        if (wasCompleted) {
+          await tx.account.update({
+            where: { id: targetAccount.id },
+            data: {
+              balance: {
+                increment: centsToDecimalString(
+                  newBalanceChange - oldBalanceChange
+                ),
+              },
+            },
+          });
+        }
+      } else if (wasCompleted) {
+        // Reverse the previous account effect.
+        await tx.account.update({
+          where: { id: original.accountId },
+          data: {
+            balance: {
+              increment: centsToDecimalString(
+                -oldBalanceChange
+              ),
+            },
+          },
+        });
+
+        // Apply the updated transaction's effect to the new account.
+        await tx.account.update({
+          where: { id: targetAccount.id },
+          data: {
+            balance: {
+              increment: centsToDecimalString(
+                newBalanceChange
+              ),
+            },
+          },
+        });
+      }
+
+      const updated = await tx.transaction.findUnique({
+        where: { id: safeId },
+      });
+
+      if (!updated) {
+        throw new Error(
+          "Updated transaction could not be retrieved."
+        );
+      }
 
       return {
         updated,
@@ -541,6 +661,27 @@ export async function scanReceipt(file) {
       );
     }
 
+    const arrayBuffer = await file.arrayBuffer();
+    const imageBuffer = Buffer.from(arrayBuffer);
+
+    // Validate the actual uploaded byte count.
+    if (
+      imageBuffer.length === 0 ||
+      imageBuffer.length > RECEIPT_MAX_BYTES
+    ) {
+      throw new Error(
+        "Receipt images must be smaller than 5 MB."
+      );
+    }
+
+    // Check that the actual image signature matches the
+    // declared MIME type.
+    if (!validateReceiptSignature(imageBuffer, file.type)) {
+      throw new Error(
+        "The uploaded file does not appear to be a valid supported image."
+      );
+    }
+
     const genAI = new GoogleGenerativeAI(
       process.env.GEMINI_API_KEY
     );
@@ -549,11 +690,7 @@ export async function scanReceipt(file) {
       model: "gemini-2.5-flash",
     });
 
-    const arrayBuffer = await file.arrayBuffer();
-
-    const base64String = Buffer.from(arrayBuffer).toString(
-      "base64"
-    );
+    const base64String = imageBuffer.toString("base64");
 
     const prompt = `
 Analyze this receipt image and extract the following information.
@@ -567,6 +704,13 @@ Allowed categories:
 housing, transportation, groceries, utilities, entertainment,
 food, shopping, healthcare, education, personal, travel,
 insurance, gifts, bills, other-expense.
+
+Rules:
+- Extract the final payable amount, not individual item prices.
+- Do not invent missing amounts or dates.
+- Use ISO date format (YYYY-MM-DD) when possible.
+- Use the merchant name as the description if no description is available.
+- Return a number for amount.
 `;
 
     const result = await model.generateContent({
@@ -660,28 +804,4 @@ insurance, gifts, bills, other-expense.
         "Failed to scan receipt. Please try another image."
     );
   }
-}
-
-function calculateNextRecurringDate(startDate, interval) {
-  const date = new Date(startDate);
-
-  switch (interval) {
-    case "DAILY":
-      date.setDate(date.getDate() + 1);
-      break;
-
-    case "WEEKLY":
-      date.setDate(date.getDate() + 7);
-      break;
-
-    case "MONTHLY":
-      date.setMonth(date.getMonth() + 1);
-      break;
-
-    case "YEARLY":
-      date.setFullYear(date.getFullYear() + 1);
-      break;
-  }
-
-  return date;
 }

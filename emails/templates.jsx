@@ -1,3 +1,4 @@
+
 import {
   Body,
   Container,
@@ -9,28 +10,80 @@ import {
   Text,
 } from "@react-email/components";
 
+import { formatCurrency } from "@/lib/currency-format";
+
+const DEFAULT_CURRENCY = "USD";
+
+function toFiniteNumber(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function formatMoney(amount, currency) {
+  try {
+    return formatCurrency(
+      toFiniteNumber(amount),
+      currency || DEFAULT_CURRENCY
+    );
+  } catch (error) {
+    console.error("Currency formatting failed:", error);
+
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: DEFAULT_CURRENCY,
+    }).format(toFiniteNumber(amount));
+  }
+}
+
 export default function EmailTemplate({
   userName = "",
   type = "monthly-report",
   data = {},
 }) {
-  const percentageUsed = Number(data?.percentageUsed ?? 0);
-  const budgetAmount = Number(data?.budgetAmount ?? 0);
-  const totalExpenses = Number(data?.totalExpenses ?? 0);
+  const safeData =
+    data && typeof data === "object" ? data : {};
 
-  const totalIncome = Number(data?.stats?.totalIncome ?? 0);
-  const totalExpenseStats = Number(data?.stats?.totalExpenses ?? 0);
+  const currency = safeData.currency || DEFAULT_CURRENCY;
+  const greeting = userName?.trim() || "there";
 
-  const categories = data?.stats?.byCategory || {};
-  const insights = Array.isArray(data?.insights) ? data.insights : [];
+  const percentageUsed = toFiniteNumber(
+    safeData.percentageUsed
+  );
 
-  /*
-  =========================
-  MONTHLY REPORT TEMPLATE
-  =========================
-  */
+  const budgetAmount = toFiniteNumber(
+    safeData.budgetAmount
+  );
+
+  const totalExpenses = toFiniteNumber(
+    safeData.totalExpenses
+  );
+
+  const totalIncome = toFiniteNumber(
+    safeData.stats?.totalIncome
+  );
+
+  const totalExpenseStats = toFiniteNumber(
+    safeData.stats?.totalExpenses
+  );
+
+  const categories =
+    safeData.stats?.byCategory &&
+    typeof safeData.stats.byCategory === "object" &&
+    !Array.isArray(safeData.stats.byCategory)
+      ? safeData.stats.byCategory
+      : {};
+
+  const insights = Array.isArray(safeData.insights)
+    ? safeData.insights.filter(
+        (insight) => typeof insight === "string" && insight.trim()
+      )
+    : [];
+
+  // MONTHLY REPORT
 
   if (type === "monthly-report") {
+    const netSavings = totalIncome - totalExpenseStats;
+
     return (
       <Html>
         <Head />
@@ -38,31 +91,55 @@ export default function EmailTemplate({
 
         <Body style={styles.body}>
           <Container style={styles.container}>
-            <Heading style={styles.title}>Monthly Financial Report</Heading>
-
-            <Text style={styles.text}>Hello {userName || "there"},</Text>
+            <Heading style={styles.title}>
+              Monthly Financial Report
+            </Heading>
 
             <Text style={styles.text}>
-              Here’s your financial summary for {data?.month ?? "this month"}:
+              Hello {greeting},
+            </Text>
+
+            <Text style={styles.text}>
+              Here’s your financial summary for{" "}
+              {safeData.month || "this month"}:
             </Text>
 
             {/* MAIN STATS */}
 
             <Section style={styles.statsContainer}>
               <div style={styles.card}>
-                <Text style={styles.cardLabel}>Total Income</Text>
-                <Text style={styles.cardValue}>${totalIncome}</Text>
+                <Text style={styles.cardLabel}>
+                  Total Income
+                </Text>
+
+                <Text style={styles.incomeValue}>
+                  {formatMoney(totalIncome, currency)}
+                </Text>
               </div>
 
               <div style={styles.card}>
-                <Text style={styles.cardLabel}>Total Expenses</Text>
-                <Text style={styles.cardValue}>${totalExpenseStats}</Text>
+                <Text style={styles.cardLabel}>
+                  Total Expenses
+                </Text>
+
+                <Text style={styles.expenseValue}>
+                  {formatMoney(totalExpenseStats, currency)}
+                </Text>
               </div>
 
               <div style={styles.card}>
-                <Text style={styles.cardLabel}>Net</Text>
-                <Text style={styles.cardValue}>
-                  ${totalIncome - totalExpenseStats}
+                <Text style={styles.cardLabel}>
+                  Net Savings
+                </Text>
+
+                <Text
+                  style={
+                    netSavings >= 0
+                      ? styles.incomeValue
+                      : styles.expenseValue
+                  }
+                >
+                  {formatMoney(netSavings, currency)}
                 </Text>
               </div>
             </Section>
@@ -71,14 +148,27 @@ export default function EmailTemplate({
 
             {Object.keys(categories).length > 0 && (
               <Section style={styles.section}>
-                <Heading style={styles.heading}>Expenses by Category</Heading>
+                <Heading style={styles.heading}>
+                  Expenses by Category
+                </Heading>
 
-                {Object.entries(categories).map(([category, amount]) => (
-                  <div key={category} style={styles.row}>
-                    <Text style={styles.text}>{category}</Text>
-                    <Text style={styles.text}>${Number(amount ?? 0)}</Text>
-                  </div>
-                ))}
+                {Object.entries(categories).map(
+                  ([category, amount]) => (
+                    <div key={category} style={styles.row}>
+                      <Text style={styles.text}>
+                        {category
+                          .replace(/[-_]/g, " ")
+                          .replace(/\b\w/g, (char) =>
+                            char.toUpperCase()
+                          )}
+                      </Text>
+
+                      <Text style={styles.amountText}>
+                        {formatMoney(amount, currency)}
+                      </Text>
+                    </div>
+                  )
+                )}
               </Section>
             )}
 
@@ -86,10 +176,12 @@ export default function EmailTemplate({
 
             {insights.length > 0 && (
               <Section style={styles.section}>
-                <Heading style={styles.heading}>Spendora Insights</Heading>
+                <Heading style={styles.heading}>
+                  Spendora Insights
+                </Heading>
 
                 {insights.map((insight, index) => (
-                  <Text key={index} style={styles.text}>
+                  <Text key={index} style={styles.insight}>
                     • {insight}
                   </Text>
                 ))}
@@ -97,8 +189,8 @@ export default function EmailTemplate({
             )}
 
             <Text style={styles.footer}>
-              Thank you for using Spendora. Keep tracking your finances for
-              better financial health!
+              Thank you for using Spendora. Keep tracking
+              your finances for better financial health!
             </Text>
           </Container>
         </Body>
@@ -106,35 +198,41 @@ export default function EmailTemplate({
     );
   }
 
-  /*
-  =========================
-  BUDGET ALERT TEMPLATE
-  =========================
-  */
+  // BUDGET ALERT
 
   if (type === "budget-alert") {
     const remaining = budgetAmount - totalExpenses;
 
+    const safePercentage = Math.max(0, percentageUsed);
+    const progressWidth = Math.min(safePercentage, 100);
+
     const progressColor =
-      percentageUsed >= 90
+      safePercentage >= 90
         ? "#ef4444"
-        : percentageUsed >= 75
-        ? "#f59e0b"
-        : "#10b981";
+        : safePercentage >= 75
+          ? "#f59e0b"
+          : "#10b981";
 
     return (
       <Html>
         <Head />
-        <Preview>Budget Alert</Preview>
+        <Preview>
+          Your Spendora monthly budget update
+        </Preview>
 
         <Body style={styles.body}>
           <Container style={styles.container}>
-            <Heading style={styles.title}>Budget Alert</Heading>
+            <Heading style={styles.title}>
+              Budget Alert
+            </Heading>
 
-            <Text style={styles.text}>Hello {userName || "there"},</Text>
+            <Text style={styles.text}>
+              Hello {greeting},
+            </Text>
 
             <Text style={styles.subtitle}>
-              You’ve used {percentageUsed.toFixed(1)}% of your monthly budget.
+              You’ve used {safePercentage.toFixed(1)}%
+              {" "}of your monthly budget.
             </Text>
 
             {/* PROGRESS BAR */}
@@ -144,64 +242,98 @@ export default function EmailTemplate({
                 <div
                   style={{
                     ...styles.progressFill,
-                    width: `${Math.min(percentageUsed, 100)}%`,
+                    width: `${progressWidth}%`,
                     backgroundColor: progressColor,
                   }}
                 />
               </div>
 
               <Text style={styles.progressLabel}>
-                {percentageUsed.toFixed(1)}% used
+                {safePercentage.toFixed(1)}% used
               </Text>
             </Section>
 
-            {/* BUDGET CARDS */}
+            {/* BUDGET SUMMARY */}
 
             <Section style={styles.statsContainer}>
               <div style={styles.card}>
-                <Text style={styles.cardLabel}>Budget Amount</Text>
-                <Text style={styles.cardValue}>${budgetAmount}</Text>
+                <Text style={styles.cardLabel}>
+                  Budget Amount
+                </Text>
+
+                <Text style={styles.cardValue}>
+                  {formatMoney(budgetAmount, currency)}
+                </Text>
               </div>
 
               <div style={styles.card}>
-                <Text style={styles.cardLabel}>Spent So Far</Text>
-                <Text style={styles.cardValue}>${totalExpenses}</Text>
+                <Text style={styles.cardLabel}>
+                  Spent So Far
+                </Text>
+
+                <Text style={styles.expenseValue}>
+                  {formatMoney(totalExpenses, currency)}
+                </Text>
               </div>
 
               <div style={styles.card}>
-                <Text style={styles.cardLabel}>Remaining</Text>
-                <Text style={styles.cardValue}>${remaining}</Text>
+                <Text style={styles.cardLabel}>
+                  Remaining
+                </Text>
+
+                <Text
+                  style={
+                    remaining >= 0
+                      ? styles.incomeValue
+                      : styles.expenseValue
+                  }
+                >
+                  {formatMoney(remaining, currency)}
+                </Text>
               </div>
             </Section>
+
+            {remaining < 0 && (
+              <Text style={styles.warning}>
+                You have exceeded your monthly budget by{" "}
+                {formatMoney(Math.abs(remaining), currency)}.
+                Consider reviewing your recent expenses.
+              </Text>
+            )}
+
+            <Text style={styles.footer}>
+              Stay on top of your spending with Spendora.
+            </Text>
           </Container>
         </Body>
       </Html>
     );
   }
 
-  /*
-  =========================
-  FALLBACK
-  =========================
-  */
+  // FALLBACK
 
   return (
     <Html>
       <Head />
-      <Body>
-        <Container>
-          <Text>Email template error: unknown type</Text>
+      <Preview>Spendora notification</Preview>
+
+      <Body style={styles.body}>
+        <Container style={styles.container}>
+          <Heading style={styles.title}>
+            Spendora
+          </Heading>
+
+          <Text style={styles.text}>
+            We couldn’t generate this email because the
+            requested email template type is not supported.
+          </Text>
         </Container>
       </Body>
     </Html>
   );
 }
 
-/*
-=========================
-STYLES
-=========================
-*/
+// EMAIL STYLES
 
 const styles = {
   body: {
@@ -220,7 +352,7 @@ const styles = {
   },
 
   title: {
-    fontSize: "32px",
+    fontSize: "28px",
     fontWeight: "700",
     textAlign: "center",
     marginBottom: "20px",
@@ -231,16 +363,19 @@ const styles = {
     fontSize: "20px",
     fontWeight: "600",
     marginBottom: "10px",
+    color: "#111827",
   },
 
   text: {
-    fontSize: "16px",
+    fontSize: "15px",
+    lineHeight: "24px",
     color: "#374151",
     marginBottom: "10px",
   },
 
   subtitle: {
     fontSize: "16px",
+    lineHeight: "24px",
     color: "#6b7280",
     marginBottom: "25px",
   },
@@ -258,7 +393,6 @@ const styles = {
     borderRadius: "6px",
     padding: "18px",
     marginBottom: "15px",
-    boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
     border: "1px solid #e5e7eb",
   },
 
@@ -274,15 +408,43 @@ const styles = {
     color: "#111827",
   },
 
+  incomeValue: {
+    fontSize: "22px",
+    fontWeight: "600",
+    color: "#059669",
+  },
+
+  expenseValue: {
+    fontSize: "22px",
+    fontWeight: "600",
+    color: "#dc2626",
+  },
+
+  amountText: {
+    fontSize: "15px",
+    fontWeight: "600",
+    color: "#111827",
+  },
+
   row: {
     display: "flex",
     justifyContent: "space-between",
+    alignItems: "center",
     padding: "8px 0",
+    borderBottom: "1px solid #f3f4f6",
+  },
+
+  insight: {
+    fontSize: "14px",
+    lineHeight: "22px",
+    color: "#374151",
+    marginBottom: "10px",
   },
 
   footer: {
     marginTop: "30px",
-    fontSize: "14px",
+    fontSize: "13px",
+    lineHeight: "21px",
     color: "#6b7280",
     textAlign: "center",
   },
@@ -308,5 +470,15 @@ const styles = {
     fontSize: "13px",
     color: "#6b7280",
     marginTop: "8px",
+  },
+
+  warning: {
+    marginTop: "20px",
+    padding: "14px",
+    backgroundColor: "#fef2f2",
+    borderRadius: "6px",
+    color: "#b91c1c",
+    fontSize: "14px",
+    lineHeight: "22px",
   },
 };

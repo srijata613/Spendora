@@ -1,3 +1,4 @@
+
 import { serve } from "inngest/next";
 import { inngest } from "@/lib/inngest/client";
 
@@ -6,8 +7,12 @@ import {
   triggerRecurringTransactions,
   processRecurringTransaction,
   generateMonthlyReport,
-  billReminder
+  billReminder,
 } from "@/lib/inngest/functions";
+
+import {
+  processAccountDeletionRequests,
+} from "@/lib/inngest/account-deletion";
 
 export const { GET, POST, PUT } = serve({
   client: inngest,
@@ -17,5 +22,6 @@ export const { GET, POST, PUT } = serve({
     processRecurringTransaction,
     generateMonthlyReport,
     billReminder,
+    processAccountDeletionRequests,
   ],
 });

@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client"
   output   = "../lib/generated/prisma"
@@ -14,6 +15,9 @@ model User {
   name        String?
   imageUrl    String?
 
+  // User's preferred reporting currency.
+  baseCurrency String @default("USD")
+
   transactions    Transaction[]
   accounts        Account[]
   budgets         Budget[]
@@ -21,9 +25,10 @@ model User {
   bills           Bill[]
   debts           Debt[]
 
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
   accountMembers AccountMember[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@map("users")
 }
@@ -34,6 +39,7 @@ model Account {
   type    AccountType
   balance Decimal     @default(0) @db.Decimal(12, 2)
 
+  // Currency in which this account's balance and transactions are recorded.
   currency  String  @default("USD")
   isDefault Boolean @default(false)
 
@@ -98,12 +104,17 @@ model Transaction {
   @@index([userId])
   @@index([accountId])
   @@index([userId, date])
+  @@index([userId, status, type, date])
+  @@index([isRecurring, status, nextRecurringDate])
   @@map("transactions")
 }
 
 model Budget {
   id     String  @id @default(uuid())
   amount Decimal @db.Decimal(12, 2)
+
+  // Currency in which this budget is defined.
+  currency String @default("USD")
 
   lastAlertSent DateTime?
 
@@ -123,6 +134,9 @@ model CategoryBudget {
   category String
   amount   Decimal @db.Decimal(12, 2)
 
+  // Currency in which this category budget is defined.
+  currency String @default("USD")
+
   rollover Boolean @default(true)
 
   userId String
@@ -132,23 +146,37 @@ model CategoryBudget {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+  @@unique([userId, category])
   @@map("category_budgets")
 }
 
 model Bill {
-  id                String   @id @default(uuid())
-  userId            String
-  name              String
-  amount            Float
-  dueDate           DateTime
-  recurringInterval String?
-  isActive          Boolean  @default(true)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id   String  @id @default(uuid())
+  name String
 
-  user User @relation(fields: [userId], references: [id])
+  amount   Decimal @db.Decimal(12, 2)
+  currency String  @default("USD")
+
+  dueDate DateTime
+
+  recurringInterval String?
+
+  // PENDING or PAID.
+  status String @default("PENDING")
+
+  isActive Boolean @default(true)
+
+  lastPaidAt         DateTime?
+  lastReminderSentAt DateTime?
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([userId])
+  @@index([userId, dueDate, status, isActive])
 }
 
 model Debt {
@@ -159,6 +187,9 @@ model Debt {
   interestRate   Float
   minimumPayment Decimal @db.Decimal(12, 2)
 
+  // Currency in which this debt is recorded.
+  currency String @default("USD")
+
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -167,6 +198,26 @@ model Debt {
 
   @@index([userId])
   @@map("debts")
+}
+
+model AccountDeletionRequest {
+  id            String   @id @default(uuid())
+  clerkUserId   String   @unique
+
+  // PENDING or PROCESSING.
+  status        String   @default("PENDING")
+  attempts      Int      @default(0)
+
+  nextAttemptAt DateTime @default(now())
+  leaseUntil    DateTime?
+  lastError     String?  @db.Text
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseUntil])
+  @@map("account_deletion_requests")
 }
 
 enum TransactionType {

@@ -1,26 +1,35 @@
+
 import { BarLoader } from "react-spinners";
 import { Suspense } from "react";
-import AIAssistant from "@/components/ai-assistant";
 
-export default function Layout({ children }) {
+export default function DashboardLayout({ children }) {
   return (
-    <div className="px-5">
+    <div className="space-y-6">
+      <div>
+        <p className="text-sm font-medium text-primary">
+          YOUR FINANCIAL OVERVIEW
+        </p>
 
-      <div className="flex items-center justify-between mb-5">
-        <h1 className="text-6xl font-bold tracking-tight gradient-title">
+        <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
           Dashboard
         </h1>
+
+        <p className="mt-2 text-sm text-muted-foreground">
+          Understand your money, track your activity and stay in control.
+        </p>
       </div>
 
       <Suspense
-        fallback={<BarLoader className="mt-4" width={"100%"} color="#9333ea" />}
+        fallback={
+          <BarLoader
+            className="mt-4"
+            width="100%"
+            color="#9333ea"
+          />
+        }
       >
         {children}
       </Suspense>
-
-      {/* Floating AI Assistant */}
-      <AIAssistant />
-
     </div>
   );
 }

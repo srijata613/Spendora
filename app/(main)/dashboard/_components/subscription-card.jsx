@@ -1,27 +1,62 @@
-export function SubscriptionCard({ subscriptions, total }) {
+
+import { formatCurrency } from "@/lib/currency-format";
+
+export function SubscriptionCard({
+  subscriptions = [],
+  total,
+  currency = "USD",
+  conversionAvailable = true,
+}) {
   if (!subscriptions.length) return null;
 
   return (
-    <div className="bg-white border rounded-xl p-6">
-      <h2 className="text-lg font-semibold mb-4">
-        Active Subscriptions ({subscriptions.length})
-        </h2>
+    <div className="rounded-xl border bg-card p-6">
+      <h2 className="mb-4 text-lg font-semibold">
+        Active Recurring Expenses ({subscriptions.length})
+      </h2>
 
       <div className="space-y-3">
-        {subscriptions.map((sub) => (
-          <div key={sub.id} className="flex justify-between text-sm">
-            <span>{sub.name}</span>
-            <span className="text-muted-foreground">
-              ${sub.monthlyCost.toFixed(2)} / month
+        {subscriptions.map((subscription) => (
+          <div
+            key={subscription.id}
+            className="flex justify-between gap-3 text-sm"
+          >
+            <span>{subscription.name}</span>
+
+            <span className="text-right text-muted-foreground">
+              {subscription.monthlyCost === null
+                ? `${formatCurrency(
+                    subscription.sourceMonthlyCost,
+                    subscription.sourceCurrency
+                  )} / month`
+                : `${formatCurrency(
+                    subscription.monthlyCost,
+                    currency
+                  )} / month`}
             </span>
           </div>
         ))}
       </div>
 
-      <div className="border-t mt-4 pt-4 flex justify-between font-semibold">
-        <span>Total Monthly</span>
-        <span className="text-red-500 font-semibold">${total.toFixed(2)}</span>
+      <div className="mt-4 flex justify-between border-t pt-4 font-semibold">
+        <span>Estimated Monthly Total</span>
+
+        {conversionAvailable &&
+        Number.isFinite(Number(total)) ? (
+          <span className="text-red-500">
+            {formatCurrency(total, currency)}
+          </span>
+        ) : (
+          <span className="text-xs font-normal text-muted-foreground">
+            Cross-currency total unavailable
+          </span>
+        )}
       </div>
+
+      <p className="mt-2 text-xs text-muted-foreground">
+        These are recurring expense transactions, not a separately
+        managed subscription register.
+      </p>
     </div>
   );
 }
