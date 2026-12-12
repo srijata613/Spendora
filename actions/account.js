@@ -1,3 +1,4 @@
+
 "use server";
 
 import { db } from "@/lib/prisma";
@@ -85,12 +86,18 @@ export async function getAccountWithTransactions(accountId) {
 
   if (!account) return null;
 
+  // Account.userId is the authoritative source of ownership.
+  // AccountMember rows describe the roster, but must not be used
+  // to infer whether the current user owns this account.
+  const isOwner = account.userId === user.id;
+
   return {
     ...serializeDecimal(account),
+    currentUserId: user.id,
+    isOwner,
     transactions: account.transactions.map(serializeDecimal),
   };
 }
-
 
 export async function bulkDeleteTransactions(transactionIds) {
   const user = await getAuthenticatedUser();
@@ -122,13 +129,10 @@ export async function bulkDeleteTransactions(transactionIds) {
 
       if (transactions.length === 0) return [];
 
-      // Keep track of every affected account, including accounts
-      // containing only PENDING or FAILED transactions.
       const accountIds = [
         ...new Set(transactions.map((transaction) => transaction.accountId)),
       ];
 
-      // Verify access to every affected account.
       for (const accountId of accountIds) {
         const accessibleAccount = await tx.account.findFirst({
           where: canAccessAccountWhere(accountId, user.id),
@@ -142,7 +146,6 @@ export async function bulkDeleteTransactions(transactionIds) {
         }
       }
 
-      // Only COMPLETED transactions have affected account balances.
       const balanceChangesInCents = new Map();
 
       for (const transaction of transactions) {
@@ -164,7 +167,6 @@ export async function bulkDeleteTransactions(transactionIds) {
         );
       }
 
-      // Reverse the balance effects of completed transactions.
       for (const [accountId, cents] of balanceChangesInCents.entries()) {
         await tx.account.update({
           where: { id: accountId },
@@ -176,9 +178,6 @@ export async function bulkDeleteTransactions(transactionIds) {
         });
       }
 
-      // Delete only the exact transaction versions we originally read.
-      // If another request edited or deleted any transaction meanwhile,
-      // the count check below fails and the entire DB transaction rolls back.
       const deleteResult = await tx.transaction.deleteMany({
         where: {
           userId: user.id,
@@ -200,8 +199,6 @@ export async function bulkDeleteTransactions(transactionIds) {
 
     revalidatePath("/dashboard");
 
-    // Refresh every affected account, including those where deleted
-    // transactions were PENDING or FAILED.
     for (const accountId of affectedAccountIds) {
       revalidatePath(`/account/${accountId}`);
     }
@@ -216,7 +213,6 @@ export async function bulkDeleteTransactions(transactionIds) {
     };
   }
 }
-
 
 export async function updateDefaultAccount(accountId) {
   const user = await getAuthenticatedUser();
@@ -244,9 +240,7 @@ export async function updateDefaultAccount(accountId) {
           userId: user.id,
           isDefault: true,
         },
-        data: {
-          isDefault: false,
-        },
+        data: { isDefault: false },
       });
 
       return tx.account.update({
