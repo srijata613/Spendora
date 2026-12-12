@@ -35,6 +35,17 @@ async function getAuthenticatedUser() {
   return user;
 }
 
+function revalidateAccountPaths(accountId) {
+  revalidatePath("/dashboard");
+  revalidatePath("/transactions");
+  revalidatePath(`/account/${accountId}`);
+}
+
+/**
+ * Return account membership information for the current user.
+ * Account.userId is the source of truth for ownership. AccountMember rows
+ * provide the consistent OWNER/MEMBER roster used by the sharing UI.
+ */
 export async function getAccountManagementContext(accountId) {
   const user = await getAuthenticatedUser();
   const safeAccountId = accountIdSchema.parse(accountId);
@@ -46,7 +57,10 @@ export async function getAccountManagementContext(accountId) {
         { userId: user.id },
         {
           members: {
-            some: { userId: user.id },
+            some: {
+              userId: user.id,
+              role: { in: ["OWNER", "MEMBER"] },
+            },
           },
         },
       ],
@@ -85,9 +99,15 @@ export async function getAccountManagementContext(accountId) {
     return null;
   }
 
+  const isOwner = account.userId === user.id;
+  const currentMembership = account.members.find(
+    (member) => member.user.id === user.id
+  );
+
   return {
     currentUserId: user.id,
-    isOwner: account.userId === user.id,
+    currentUserRole: isOwner ? "OWNER" : currentMembership?.role || null,
+    isOwner,
     owner: account.user,
     members: account.members,
   };
@@ -96,9 +116,9 @@ export async function getAccountManagementContext(accountId) {
 /**
  * Only the account owner can edit its details.
  *
- * Currency can only be changed when the account has no transaction
- * history and its balance is zero. This avoids reinterpreting an
- * existing monetary amount in a different currency.
+ * Currency can only be changed when the account has no transaction history
+ * and its balance is zero. This avoids reinterpreting an existing monetary
+ * amount in a different currency.
  */
 export async function updateAccountDetails(accountId, data) {
   try {
@@ -131,12 +151,9 @@ export async function updateAccountDetails(accountId, data) {
       }
 
       const currencyChanged = input.currency !== existing.currency;
-
       const hasBalance =
         Math.abs(Number(existing.balance)) > 0.000001;
-
-      const hasTransactions =
-        existing._count.transactions > 0;
+      const hasTransactions = existing._count.transactions > 0;
 
       if (currencyChanged && (hasBalance || hasTransactions)) {
         throw new Error(
@@ -162,9 +179,7 @@ export async function updateAccountDetails(accountId, data) {
       });
     });
 
-    revalidatePath("/dashboard");
-    revalidatePath("/transactions");
-    revalidatePath(`/account/${safeAccountId}`);
+    revalidateAccountPaths(safeAccountId);
 
     return {
       success: true,
@@ -184,17 +199,19 @@ export async function updateAccountDetails(accountId, data) {
 }
 
 /**
- * Remove a member from an account.
- * Only the owner can do this. The owner membership cannot be removed.
+ * Remove a MEMBER from an account.
+ * Only the account owner can do this. The OWNER membership is immutable
+ * through this action; ownership changes require a separate transfer flow.
  */
 export async function removeAccountMember(accountId, memberUserId) {
   const user = await getAuthenticatedUser();
-
   const safeAccountId = accountIdSchema.parse(accountId);
   const safeMemberUserId = accountIdSchema.parse(memberUserId);
 
   if (safeMemberUserId === user.id) {
-    throw new Error("The account owner cannot remove themselves.");
+    throw new Error(
+      "You cannot remove your own membership. Use Leave account if you are a member."
+    );
   }
 
   await db.$transaction(async (tx) => {
@@ -212,17 +229,21 @@ export async function removeAccountMember(accountId, memberUserId) {
       );
     }
 
-    const membership = await tx.accountMember.findFirst({
+    const membership = await tx.accountMember.findUnique({
       where: {
-        accountId: safeAccountId,
-        userId: safeMemberUserId,
-        role: { not: "OWNER" },
+        accountId_userId: {
+          accountId: safeAccountId,
+          userId: safeMemberUserId,
+        },
       },
-      select: { id: true },
+      select: {
+        id: true,
+        role: true,
+      },
     });
 
-    if (!membership) {
-      throw new Error("This member does not belong to the account.");
+    if (!membership || membership.role !== "MEMBER") {
+      throw new Error("This member cannot be removed from the account.");
     }
 
     await tx.accountMember.delete({
@@ -230,29 +251,22 @@ export async function removeAccountMember(accountId, memberUserId) {
     });
   });
 
-  revalidatePath("/dashboard");
-  revalidatePath("/transactions");
-  revalidatePath(`/account/${safeAccountId}`);
+  revalidateAccountPaths(safeAccountId);
 
   return { success: true };
 }
 
 /**
- * Allow a shared member to leave an account.
- * The owner cannot leave their own account.
+ * Allow a MEMBER to leave an account. The account owner cannot leave their
+ * own account because Account.userId is the authoritative owner reference.
  */
 export async function leaveSharedAccount(accountId) {
   const user = await getAuthenticatedUser();
   const safeAccountId = accountIdSchema.parse(accountId);
 
   await db.$transaction(async (tx) => {
-    const account = await tx.account.findFirst({
-      where: {
-        id: safeAccountId,
-        members: {
-          some: { userId: user.id },
-        },
-      },
+    const account = await tx.account.findUnique({
+      where: { id: safeAccountId },
       select: {
         id: true,
         userId: true,
@@ -264,22 +278,32 @@ export async function leaveSharedAccount(accountId) {
     }
 
     if (account.userId === user.id) {
-      throw new Error(
-        "The account owner cannot leave their own account."
-      );
+      throw new Error("The account owner cannot leave their own account.");
     }
 
-    await tx.accountMember.deleteMany({
+    const membership = await tx.accountMember.findUnique({
       where: {
-        accountId: safeAccountId,
-        userId: user.id,
+        accountId_userId: {
+          accountId: safeAccountId,
+          userId: user.id,
+        },
       },
+      select: {
+        id: true,
+        role: true,
+      },
+    });
+
+    if (!membership || membership.role !== "MEMBER") {
+      throw new Error("You do not have access to this shared account.");
+    }
+
+    await tx.accountMember.delete({
+      where: { id: membership.id },
     });
   });
 
-  revalidatePath("/dashboard");
-  revalidatePath("/transactions");
-  revalidatePath(`/account/${safeAccountId}`);
+  revalidateAccountPaths(safeAccountId);
 
   return { success: true };
 }

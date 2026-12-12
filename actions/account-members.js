@@ -10,19 +10,12 @@ const inviteSchema = z.object({
   email: z.string().trim().email().max(254),
 });
 
-export async function inviteMember(accountId, email) {
+async function getAuthenticatedUser() {
   const { userId } = await auth();
 
   if (!userId) {
     throw new Error("Unauthorized");
   }
-
-  const input = inviteSchema.parse({
-    accountId,
-    email,
-  });
-
-  const normalizedEmail = input.email.toLowerCase();
 
   const user = await db.user.findUnique({
     where: { clerkUserId: userId },
@@ -33,7 +26,25 @@ export async function inviteMember(accountId, email) {
     throw new Error("User not found");
   }
 
+  return user;
+}
+
+/**
+ * Add an existing Spendora user to an account as a MEMBER.
+ * Only the account owner may grant access. Adding a member grants immediate
+ * access; pending email invitations are not part of this implementation.
+ */
+export async function inviteMember(accountId, email) {
   try {
+    const user = await getAuthenticatedUser();
+
+    const input = inviteSchema.parse({
+      accountId,
+      email,
+    });
+
+    const normalizedEmail = input.email.toLowerCase();
+
     await db.$transaction(async (tx) => {
       const ownedAccount = await tx.account.findFirst({
         where: {
@@ -44,9 +55,7 @@ export async function inviteMember(accountId, email) {
       });
 
       if (!ownedAccount) {
-        throw new Error(
-          "Only the account owner can add members."
-        );
+        throw new Error("Only the account owner can add members.");
       }
 
       const invitedUser = await tx.user.findFirst({
@@ -80,9 +89,7 @@ export async function inviteMember(accountId, email) {
       });
 
       if (existingMembership) {
-        throw new Error(
-          "This person already has access to the account."
-        );
+        throw new Error("This person already has access to the account.");
       }
 
       await tx.accountMember.create({
@@ -93,18 +100,25 @@ export async function inviteMember(accountId, email) {
         },
       });
     });
+
+    revalidatePath("/dashboard");
+    revalidatePath("/transactions");
+    revalidatePath(`/account/${input.accountId}`);
+
+    return { success: true };
   } catch (error) {
     if (error.code === "P2002") {
-      throw new Error(
-        "This person already has access to the account."
-      );
+      return {
+        success: false,
+        message: "This person already has access to the account.",
+      };
     }
 
-    throw error;
+    console.error("Add account member failed:", error);
+
+    return {
+      success: false,
+      message: error.message || "Could not add this member.",
+    };
   }
-
-  revalidatePath("/dashboard");
-  revalidatePath(`/account/${input.accountId}`);
-
-  return { success: true };
 }

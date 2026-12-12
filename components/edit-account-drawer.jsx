@@ -1,6 +1,7 @@
+
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Loader2, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -34,13 +35,15 @@ export function EditAccountDrawer({ account, children }) {
 
   const router = useRouter();
 
-  useEffect(() => {
-    if (!open) return;
+  function handleOpenChange(nextOpen) {
+    if (nextOpen) {
+      setName(account.name || "");
+      setType(account.type);
+      setCurrency(account.currency || "USD");
+    }
 
-    setName(account.name || "");
-    setType(account.type);
-    setCurrency(account.currency || "USD");
-  }, [open, account]);
+    setOpen(nextOpen);
+  }
 
   const transactionCount =
     account._count?.transactions ?? 0;
@@ -84,7 +87,7 @@ export function EditAccountDrawer({ account, children }) {
   }
 
   return (
-    <Drawer open={open} onOpenChange={setOpen}>
+    <Drawer open={open} onOpenChange={handleOpenChange}>
       <DrawerTrigger asChild>
         {children || (
           <Button type="button" variant="outline" size="sm">

@@ -1,4 +1,3 @@
-
 import { Geist } from "next/font/google";
 import "./globals.css";
 import { ClerkProvider } from "@clerk/nextjs";
@@ -14,18 +13,23 @@ export const metadata = {
     template: "%s | Spendora",
   },
   description:
-    "Your AI financial assistant that tracks expenses, predicts spending, and helps you save smarter.",
+    "Your personal finance workspace for accounts, transactions, budgets, and financial insights.",
 };
 
 export default function RootLayout({ children }) {
   return (
-    <ClerkProvider>
-      <html lang="en">
-        <body className={`${geistSans.className} antialiased`}>
+    <html lang="en">
+      <body className={`${geistSans.className} antialiased`}>
+        <ClerkProvider
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          signInFallbackRedirectUrl="/dashboard"
+          signUpFallbackRedirectUrl="/dashboard"
+        >
           {children}
           <Toaster richColors position="top-right" />
-        </body>
-      </html>
-    </ClerkProvider>
+        </ClerkProvider>
+      </body>
+    </html>
   );
 }

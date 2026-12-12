@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../lib/generated/prisma"
@@ -71,6 +70,7 @@ model AccountMember {
 
   @@unique([accountId, userId])
   @@index([accountId])
+  @@index([userId])
 }
 
 model Transaction {
