@@ -5,6 +5,11 @@ import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
+const inviteSchema = z.object({
+  accountId: z.string().uuid(),
+  email: z.string().trim().email().max(254),
+});
+
 export async function inviteMember(accountId, email) {
   const { userId } = await auth();
 
@@ -12,16 +17,16 @@ export async function inviteMember(accountId, email) {
     throw new Error("Unauthorized");
   }
 
-  const input = z.object({
-    accountId: z.string().uuid(),
-    email: z.string().trim().email().max(254),
-  }).parse({ accountId, email });
+  const input = inviteSchema.parse({
+    accountId,
+    email,
+  });
 
   const normalizedEmail = input.email.toLowerCase();
 
   const user = await db.user.findUnique({
     where: { clerkUserId: userId },
-    select: { id: true, email: true },
+    select: { id: true },
   });
 
   if (!user) {
@@ -40,7 +45,7 @@ export async function inviteMember(accountId, email) {
 
       if (!ownedAccount) {
         throw new Error(
-          "Only the account owner can invite members."
+          "Only the account owner can add members."
         );
       }
 
@@ -56,7 +61,7 @@ export async function inviteMember(accountId, email) {
 
       if (!invitedUser) {
         throw new Error(
-          "A Spendora user with that email address was not found."
+          "No Spendora account was found with that email address. The person must create a Spendora account first."
         );
       }
 
@@ -76,7 +81,7 @@ export async function inviteMember(accountId, email) {
 
       if (existingMembership) {
         throw new Error(
-          "This user is already a member of the account."
+          "This person already has access to the account."
         );
       }
 
@@ -91,13 +96,14 @@ export async function inviteMember(accountId, email) {
   } catch (error) {
     if (error.code === "P2002") {
       throw new Error(
-        "This user is already a member of the account."
+        "This person already has access to the account."
       );
     }
 
     throw error;
   }
 
+  revalidatePath("/dashboard");
   revalidatePath(`/account/${input.accountId}`);
 
   return { success: true };
