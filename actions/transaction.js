@@ -1,4 +1,3 @@
-
 "use server";
 
 import { auth } from "@clerk/nextjs/server";
@@ -147,18 +146,27 @@ async function getAuthenticatedUser() {
   };
 }
 
+function accountAccessWhere(userId) {
+  return {
+    OR: [
+      { userId },
+      {
+        members: {
+          some: {
+            userId,
+            role: { in: ["OWNER", "MEMBER"] },
+          },
+        },
+      },
+    ],
+  };
+}
+
 async function findWritableAccount(client, accountId, userId) {
   return client.account.findFirst({
     where: {
       id: accountId,
-      OR: [
-        { userId },
-        {
-          members: {
-            some: { userId },
-          },
-        },
-      ],
+      ...accountAccessWhere(userId),
     },
   });
 }
@@ -340,7 +348,15 @@ export async function getTransaction(id) {
   const transaction = await db.transaction.findFirst({
     where: {
       id: safeId,
-      userId: user.id,
+      OR: [
+        { userId: user.id },
+        {
+          account: {
+            userId: user.id,
+          },
+        },
+      ],
+      account: accountAccessWhere(user.id),
     },
   });
 
@@ -372,7 +388,14 @@ export async function updateTransaction(id, data) {
       const original = await tx.transaction.findFirst({
         where: {
           id: safeId,
-          userId: user.id,
+          OR: [
+            { userId: user.id },
+            {
+              account: {
+                userId: user.id,
+              },
+            },
+          ],
         },
       });
 
@@ -437,8 +460,15 @@ export async function updateTransaction(id, data) {
       const updateResult = await tx.transaction.updateMany({
         where: {
           id: safeId,
-          userId: user.id,
           updatedAt: original.updatedAt,
+          OR: [
+            { userId: user.id },
+            {
+              account: {
+                userId: user.id,
+              },
+            },
+          ],
         },
         data: {
           type: input.type,
@@ -572,7 +602,15 @@ export async function getUserTransactions(query = {}) {
 
   const transactions = await db.transaction.findMany({
     where: {
-      userId: user.id,
+      OR: [
+        { userId: user.id },
+        {
+          account: {
+            userId: user.id,
+          },
+        },
+      ],
+      account: accountAccessWhere(user.id),
 
       ...(filters.accountId
         ? { accountId: filters.accountId }

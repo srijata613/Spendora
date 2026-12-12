@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect } from "react";
@@ -10,6 +9,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import useFetch from "@/hooks/use-fetch";
 
 import {
@@ -54,6 +54,9 @@ export function AccountCard({ account, currentUserId }) {
     members,
   } = account;
 
+  const isOwner = userId === currentUserId;
+  const router = useRouter();
+
   const {
     loading: updateDefaultLoading,
     fn: updateDefaultFn,
@@ -72,6 +75,8 @@ export function AccountCard({ account, currentUserId }) {
     event.preventDefault();
     event.stopPropagation();
 
+    if (!isOwner) return;
+
     if (isDefault) {
       toast.warning("You need at least 1 default account");
       return;
@@ -84,8 +89,10 @@ export function AccountCard({ account, currentUserId }) {
     event.preventDefault();
     event.stopPropagation();
 
+    if (!isOwner || deleteLoading) return;
+
     const confirmDelete = window.confirm(
-      "Delete this account and all associated transactions?"
+      "Delete this account and all associated transactions? This cannot be undone."
     );
 
     if (!confirmDelete) return;
@@ -94,10 +101,15 @@ export function AccountCard({ account, currentUserId }) {
   };
 
   useEffect(() => {
-    if (updatedAccount?.success) {
+    if (!updatedAccount) return;
+
+    if (updatedAccount.success) {
       toast.success("Default account updated successfully");
+      router.refresh();
+    } else if (updatedAccount.error) {
+      toast.error(updatedAccount.error);
     }
-  }, [updatedAccount]);
+  }, [updatedAccount, router]);
 
   useEffect(() => {
     if (error) {
@@ -106,10 +118,15 @@ export function AccountCard({ account, currentUserId }) {
   }, [error]);
 
   useEffect(() => {
-    if (deletedAccount?.success) {
+    if (!deletedAccount) return;
+
+    if (deletedAccount.success) {
       toast.success("Account deleted successfully");
+      router.refresh();
+    } else if (deletedAccount.error) {
+      toast.error(deletedAccount.error);
     }
-  }, [deletedAccount]);
+  }, [deletedAccount, router]);
 
   useEffect(() => {
     if (deleteError) {
@@ -119,17 +136,18 @@ export function AccountCard({ account, currentUserId }) {
 
   return (
     <Card className="group relative transition-shadow hover:shadow-md">
-      {/* Delete button */}
-      <button
-        type="button"
-        onClick={handleDelete}
-        disabled={deleteLoading}
-        aria-label={`Delete ${name} account`}
-        title={`Delete ${name} account`}
-        className="absolute right-3 top-3 z-10 rounded-md p-1 text-red-500 opacity-0 transition hover:bg-red-50 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <Trash2 className="h-4 w-4" />
-      </button>
+      {isOwner && (
+        <button
+          type="button"
+          onClick={handleDelete}
+          disabled={deleteLoading}
+          aria-label={`Delete ${name} account`}
+          title={`Delete ${name} account`}
+          className="absolute right-3 top-3 z-10 rounded-md p-1 text-red-500 opacity-0 transition hover:bg-red-50 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+      )}
 
       <Link href={`/account/${id}`} className="block">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 pr-10">
@@ -138,32 +156,39 @@ export function AccountCard({ account, currentUserId }) {
               {name}
             </CardTitle>
 
-            {/* Shared badge */}
-            {userId !== currentUserId && (
+            {!isOwner && (
               <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
                 Shared
               </span>
             )}
+
+            {isOwner && isDefault && (
+              <span className="shrink-0 rounded-md bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
+                Default
+              </span>
+            )}
           </div>
 
-          <div
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
+          {isOwner && (
+            <div
+              onClick={(event) => {
+                event.preventDefault();
                 event.stopPropagation();
-              }
-            }}
-          >
-            <Switch
-              checked={Boolean(isDefault)}
-              onClick={handleDefaultChange}
-              disabled={updateDefaultLoading || deleteLoading}
-              aria-label={`Set ${name} as default account`}
-            />
-          </div>
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.stopPropagation();
+                }
+              }}
+            >
+              <Switch
+                checked={Boolean(isDefault)}
+                onClick={handleDefaultChange}
+                disabled={updateDefaultLoading || deleteLoading}
+                aria-label={`Set ${name} as default account`}
+              />
+            </div>
+          )}
         </CardHeader>
 
         <CardContent>
@@ -175,7 +200,6 @@ export function AccountCard({ account, currentUserId }) {
             {type.charAt(0) + type.slice(1).toLowerCase()} Account
           </p>
 
-          {/* Member avatars */}
           {members?.length > 1 && (
             <div className="mt-3 flex -space-x-2">
               {members.slice(0, 4).map((member) => (

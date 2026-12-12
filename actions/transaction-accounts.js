@@ -18,7 +18,10 @@ export async function getTransactionAccounts() {
         { userId: user.id },
         {
           members: {
-            some: { userId: user.id },
+            some: {
+              userId: user.id,
+              role: { in: ["OWNER", "MEMBER"] },
+            },
           },
         },
       ],
@@ -48,7 +51,8 @@ export async function getTransactionAccounts() {
     type: account.type,
     balance: Number(account.balance),
     currency: account.currency || "USD",
-    isDefault: account.isDefault,
+    // A shared account's default flag belongs to its owner, not this user.
+    isDefault: account.userId === user.id && account.isDefault,
     isShared: account.userId !== user.id,
     memberRole: account.members[0]?.role || null,
   }));

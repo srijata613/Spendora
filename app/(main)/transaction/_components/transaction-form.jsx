@@ -1,6 +1,7 @@
+
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useEffect } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { format, isValid } from "date-fns";
@@ -72,7 +73,7 @@ function FieldError({ children }) {
 
 export function AddTransactionForm({
   accounts: initialAccounts = [],
-  categories,
+  categories = [],
   editMode = false,
   initialData = null,
 }) {
@@ -80,36 +81,37 @@ export function AddTransactionForm({
   const searchParams = useSearchParams();
   const editId = searchParams.get("edit");
 
-  const [accounts, setAccounts] = useState(initialAccounts);
+  const [createdAccounts, setCreatedAccounts] = useState([]);
 
-  useEffect(() => {
-    setAccounts(initialAccounts);
-  }, [initialAccounts]);
+  const accounts = useMemo(() => {
+    const merged = [...createdAccounts, ...initialAccounts];
+    const unique = new Map();
+
+    merged.forEach((account) => {
+      if (account?.id) {
+        unique.set(account.id, account);
+      }
+    });
+
+    return Array.from(unique.values());
+  }, [createdAccounts, initialAccounts]);
 
   const defaultAccountId = useMemo(() => {
     const preferred = initialAccounts.find((account) => account.isDefault);
     return preferred?.id || initialAccounts[0]?.id || "";
   }, [initialAccounts]);
 
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-    control,
-    setValue,
-    reset,
-  } = useForm({
-    resolver: zodResolver(transactionSchema),
-    defaultValues:
+  const defaultValues = useMemo(
+    () =>
       editMode && initialData
         ? {
             type: initialData.type,
-            amount: initialData.amount.toString(),
+            amount: String(initialData.amount ?? ""),
             description: initialData.description || "",
-            accountId: initialData.accountId,
+            accountId: initialData.accountId || defaultAccountId,
             category: initialData.category || "",
             date: new Date(initialData.date),
-            isRecurring: initialData.isRecurring,
+            isRecurring: Boolean(initialData.isRecurring),
             recurringInterval: initialData.recurringInterval || undefined,
           }
         : {
@@ -122,6 +124,19 @@ export function AddTransactionForm({
             isRecurring: false,
             recurringInterval: undefined,
           },
+    [editMode, initialData, defaultAccountId]
+  );
+
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+    control,
+    setValue,
+    reset,
+  } = useForm({
+    resolver: zodResolver(transactionSchema),
+    defaultValues,
   });
 
   const {
@@ -154,7 +169,9 @@ export function AddTransactionForm({
 
   const handleAccountCreated = useCallback(
     (createdAccount) => {
-      setAccounts((current) => {
+      if (!createdAccount?.id) return;
+
+      setCreatedAccounts((current) => {
         const withoutDuplicate = current.filter(
           (account) => account.id !== createdAccount.id
         );
@@ -232,31 +249,80 @@ export function AddTransactionForm({
   );
 
   const onSubmit = async (data) => {
+    if (transactionLoading) return;
+
+    if (editMode && !editId) {
+      toast.error("Transaction ID is missing. Please reopen the transaction.");
+      return;
+    }
+
     const formData = {
       ...data,
       amount: Number.parseFloat(data.amount),
     };
 
-    if (editMode) {
-      await transactionFn(editId, formData);
-    } else {
-      await transactionFn(formData);
+    if (!Number.isFinite(formData.amount) || formData.amount <= 0) {
+      toast.error("Enter a valid transaction amount.");
+      return;
+    }
+
+    try {
+      if (editMode) {
+        await transactionFn(editId, formData);
+      } else {
+        await transactionFn(formData);
+      }
+    } catch (error) {
+      console.error("Transaction submission failed:", error);
+      toast.error("Something went wrong. Please try again.");
     }
   };
 
   useEffect(() => {
-    if (transactionResult?.success && !transactionLoading) {
+    if (!transactionResult || transactionLoading) return;
+
+    if (transactionResult.success) {
       toast.success(
         editMode
           ? "Transaction updated successfully"
           : "Transaction created successfully"
       );
 
-      reset();
-      router.push(`/account/${transactionResult.data.accountId}`);
+      const accountId =
+        transactionResult.data?.accountId ||
+        selectedAccountId ||
+        defaultAccountId;
+
+      reset({
+        type: "EXPENSE",
+        amount: "",
+        description: "",
+        accountId: defaultAccountId,
+        category: "",
+        date: new Date(),
+        isRecurring: false,
+        recurringInterval: undefined,
+      });
+
+      if (accountId) {
+        router.push(`/account/${accountId}`);
+      } else {
+        router.push("/dashboard");
+      }
+
       router.refresh();
+    } else if (transactionResult.error) {
+      toast.error(transactionResult.error);
     }
-  }, [transactionResult, transactionLoading, editMode, reset, router]);
+  }, [
+    transactionResult,
+    transactionLoading,
+    editMode,
+    reset,
+    router,
+    selectedAccountId,
+    defaultAccountId,
+  ]);
 
   const formattedDate =
     date && isValid(date)
@@ -529,12 +595,19 @@ export function AddTransactionForm({
 
                 <Switch
                   checked={Boolean(isRecurring)}
-                  onCheckedChange={(checked) =>
+                  onCheckedChange={(checked) => {
                     setValue("isRecurring", checked, {
                       shouldValidate: true,
                       shouldDirty: true,
-                    })
-                  }
+                    });
+
+                    if (!checked) {
+                      setValue("recurringInterval", undefined, {
+                        shouldValidate: true,
+                        shouldDirty: true,
+                      });
+                    }
+                  }}
                 />
               </div>
 
