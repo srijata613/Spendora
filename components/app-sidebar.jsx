@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -8,6 +7,7 @@ import { UserButton } from "@clerk/nextjs";
 import {
   LayoutDashboard,
   Wallet,
+  ReceiptText,
   Settings,
   Menu,
   X,
@@ -25,6 +25,11 @@ const navigation = [
     label: "Accounts",
     href: "/dashboard#accounts",
     icon: Wallet,
+  },
+  {
+    label: "Transactions",
+    href: "/transactions",
+    icon: ReceiptText,
   },
   {
     label: "Add transaction",

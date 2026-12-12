@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import useFetch from "@/hooks/use-fetch";
 import { toast } from "sonner";
 
@@ -28,8 +29,9 @@ import { Switch } from "@/components/ui/switch";
 import { createAccount } from "@/actions/dashboard";
 import { accountSchema } from "@/app/lib/schema";
 
-export function CreateAccountDrawer({ children }) {
+export function CreateAccountDrawer({ children, onCreated }) {
   const [open, setOpen] = useState(false);
+  const router = useRouter();
 
   const {
     register,
@@ -49,42 +51,48 @@ export function CreateAccountDrawer({ children }) {
     },
   });
 
-  const accountType = useWatch({
-    control,
-    name: "type",
-  });
-
-  const currency = useWatch({
-    control,
-    name: "currency",
-  });
-
-  const isDefault = useWatch({
-    control,
-    name: "isDefault",
-  });
+  const accountType = useWatch({ control, name: "type" });
+  const currency = useWatch({ control, name: "currency" });
+  const isDefault = useWatch({ control, name: "isDefault" });
 
   const {
     loading: createAccountLoading,
     fn: createAccountFn,
-    error,
   } = useFetch(createAccount);
 
   const onSubmit = async (data) => {
     const result = await createAccountFn(data);
 
-    if (result) {
-      toast.success("Account created successfully");
-      reset();
-      setOpen(false);
-    }
-  };
+    // A server action can resolve while returning { success: false }.
+    // Never treat that response as successful account creation.
+    if (!result?.success || !result?.data?.id) {
+      if (result && !result.success) {
+        toast.error(result.message || "Failed to create account.");
+      }
 
-  useEffect(() => {
-    if (error) {
-      toast.error(error.message || "Failed to create account");
+      return;
     }
-  }, [error]);
+
+    const createdAccount = {
+      ...result.data,
+      balance: Number(result.data.balance),
+      currency: result.data.currency || data.currency || "USD",
+      isDefault: Boolean(result.data.isDefault),
+      isShared: false,
+      memberRole: "OWNER",
+    };
+
+    toast.success("Account created successfully");
+
+    reset();
+    setOpen(false);
+
+    // Update the transaction form immediately.
+    onCreated?.(createdAccount);
+
+    // Refresh server-rendered account data.
+    router.refresh();
+  };
 
   return (
     <Drawer open={open} onOpenChange={setOpen}>
@@ -92,19 +100,19 @@ export function CreateAccountDrawer({ children }) {
 
       <DrawerContent>
         <DrawerHeader>
-          <DrawerTitle>Create New Account</DrawerTitle>
+          <DrawerTitle>Create new account</DrawerTitle>
         </DrawerHeader>
 
-        <div className="px-4 pb-4">
+        <div className="px-4 pb-5">
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {/* Account Name */}
             <div className="space-y-2">
               <label className="text-sm font-medium">
-                Account Name
+                Account name
               </label>
 
               <Input
-                placeholder="e.g., Main Checking"
+                placeholder="e.g. Everyday checking"
+                autoFocus
                 {...register("name")}
               />
 
@@ -115,41 +123,67 @@ export function CreateAccountDrawer({ children }) {
               )}
             </div>
 
-            {/* Account Type */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">
-                Account Type
-              </label>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <label className="text-sm font-medium">
+                  Account type
+                </label>
 
-              <Select
-                onValueChange={(value) => setValue("type", value)}
-                value={accountType}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select type" />
-                </SelectTrigger>
+                <Select
+                  onValueChange={(value) =>
+                    setValue("type", value, {
+                      shouldValidate: true,
+                    })
+                  }
+                  value={accountType}
+                >
+                  <SelectTrigger className="h-11 w-full rounded-xl">
+                    <SelectValue placeholder="Select type" />
+                  </SelectTrigger>
 
-                <SelectContent>
-                  <SelectItem value="CURRENT">Current</SelectItem>
-                  <SelectItem value="SAVINGS">Savings</SelectItem>
-                </SelectContent>
-              </Select>
+                  <SelectContent>
+                    <SelectItem value="CURRENT">Current</SelectItem>
+                    <SelectItem value="SAVINGS">Savings</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
 
-              {errors.type && (
-                <p className="text-sm text-red-500">
-                  {errors.type.message}
-                </p>
-              )}
+              <div className="space-y-2">
+                <label className="text-sm font-medium">
+                  Currency
+                </label>
+
+                <Select
+                  onValueChange={(value) =>
+                    setValue("currency", value, {
+                      shouldValidate: true,
+                    })
+                  }
+                  value={currency}
+                >
+                  <SelectTrigger className="h-11 w-full rounded-xl">
+                    <SelectValue placeholder="Select currency" />
+                  </SelectTrigger>
+
+                  <SelectContent>
+                    <SelectItem value="USD">USD</SelectItem>
+                    <SelectItem value="INR">INR</SelectItem>
+                    <SelectItem value="EUR">EUR</SelectItem>
+                    <SelectItem value="GBP">GBP</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
-            {/* Initial Balance */}
             <div className="space-y-2">
               <label className="text-sm font-medium">
-                Initial Balance
+                Opening balance
               </label>
 
               <Input
                 type="number"
+                min="-9999999999.99"
+                max="9999999999.99"
                 step="0.01"
                 placeholder="0.00"
                 {...register("balance")}
@@ -162,56 +196,33 @@ export function CreateAccountDrawer({ children }) {
               )}
             </div>
 
-            {/* Currency */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">
-                Currency
-              </label>
+            <div className="flex items-center justify-between rounded-2xl border border-border bg-muted/30 p-4">
+              <div className="pr-4">
+                <p className="text-sm font-medium">
+                  Set as default account
+                </p>
 
-              <Select
-                onValueChange={(value) => setValue("currency", value)}
-                value={currency}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select currency" />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="USD">USD</SelectItem>
-                  <SelectItem value="INR">INR</SelectItem>
-                  <SelectItem value="EUR">EUR</SelectItem>
-                  <SelectItem value="GBP">GBP</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Default Account */}
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div>
-                <label className="text-base font-medium cursor-pointer">
-                  Set as Default
-                </label>
-
-                <p className="text-sm text-muted-foreground">
-                  This account will be selected by default for transactions
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  Use this account automatically when adding transactions.
                 </p>
               </div>
 
               <Switch
                 checked={Boolean(isDefault)}
                 onCheckedChange={(checked) =>
-                  setValue("isDefault", checked)
+                  setValue("isDefault", checked, {
+                    shouldDirty: true,
+                  })
                 }
               />
             </div>
 
-            {/* Actions */}
-            <div className="flex gap-4 pt-4">
+            <div className="flex gap-3 pt-2">
               <DrawerClose asChild>
                 <Button
                   type="button"
                   variant="outline"
-                  className="flex-1"
+                  className="flex-1 rounded-xl"
                 >
                   Cancel
                 </Button>
@@ -219,7 +230,7 @@ export function CreateAccountDrawer({ children }) {
 
               <Button
                 type="submit"
-                className="flex-1"
+                className="flex-1 rounded-xl"
                 disabled={createAccountLoading}
               >
                 {createAccountLoading ? (
@@ -228,7 +239,7 @@ export function CreateAccountDrawer({ children }) {
                     Creating...
                   </>
                 ) : (
-                  "Create Account"
+                  "Create account"
                 )}
               </Button>
             </div>
