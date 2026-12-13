@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -11,17 +10,20 @@ import { Input } from "@/components/ui/input";
 export default function EditCategoryBudgetDrawer({
   budget,
   children,
+  disabled = false,
 }) {
   const router = useRouter();
 
   const [amount, setAmount] = useState(
-    budget.amount == null ? "" : String(budget.amount)
+    budget.amount == null
+      ? ""
+      : String(budget.amount)
   );
 
   const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
-    if (saving || !amount) return;
+    if (saving || !amount || disabled) return;
 
     setSaving(true);
 
@@ -50,16 +52,19 @@ export default function EditCategoryBudgetDrawer({
           max="9999999999.99"
           step="0.01"
           value={amount}
-          onChange={(event) => setAmount(event.target.value)}
+          onChange={(event) =>
+            setAmount(event.target.value)
+          }
           className="w-28"
           placeholder={`Amount (${budget.currency || "USD"})`}
           aria-label={`Budget amount in ${budget.currency || "USD"}`}
+          disabled={disabled}
         />
 
         <Button
           size="sm"
           onClick={handleSave}
-          disabled={saving || !amount}
+          disabled={disabled || saving || !amount}
         >
           {saving ? "Saving..." : "Save"}
         </Button>

@@ -13,6 +13,7 @@ import {
   X,
   Plus,
   Sparkles,
+  BarChart3,
 } from "lucide-react";
 
 const navigation = [
@@ -30,6 +31,11 @@ const navigation = [
     label: "Transactions",
     href: "/transactions",
     icon: ReceiptText,
+  },
+  {
+    label: "Analytics",
+    href: "/analytics",
+    icon: BarChart3,
   },
   {
     label: "Add transaction",

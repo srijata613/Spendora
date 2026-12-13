@@ -1,4 +1,3 @@
-
 "use server";
 
 import { db } from "@/lib/prisma";
@@ -10,19 +9,24 @@ import {
   getExchangeRatesToBase,
 } from "@/lib/currency";
 
-const categoryBudgetInputSchema = z.object({
-  category: z.string().trim().min(1).max(80),
-  amount: z.coerce
-    .number()
-    .finite()
-    .positive()
-    .max(9_999_999_999.99),
-});
+const amountSchema = z.coerce
+  .number()
+  .finite()
+  .positive()
+  .max(9_999_999_999.99);
+
+const categorySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80);
 
 async function getAuthenticatedUser() {
   const { userId } = await auth();
 
-  if (!userId) throw new Error("Unauthorized");
+  if (!userId) {
+    throw new Error("Unauthorized");
+  }
 
   const user = await db.user.findUnique({
     where: { clerkUserId: userId },
@@ -32,7 +36,9 @@ async function getAuthenticatedUser() {
     },
   });
 
-  if (!user) throw new Error("User not found");
+  if (!user) {
+    throw new Error("User not found");
+  }
 
   return user;
 }
@@ -47,7 +53,9 @@ export async function getCategoryBudgets() {
 
   const baseCurrency = user.baseCurrency || "USD";
 
-  if (budgets.length === 0) return [];
+  if (budgets.length === 0) {
+    return [];
+  }
 
   try {
     const rateSet = await getExchangeRatesToBase(
@@ -96,17 +104,70 @@ export async function getCategoryBudgets() {
   }
 }
 
+export async function createCategoryBudget(data) {
+  const user = await getAuthenticatedUser();
+
+  const input = z.object({
+    category: categorySchema,
+    amount: amountSchema,
+  }).parse(data ?? {});
+
+  try {
+    const created = await db.$transaction(
+      async (tx) => {
+        const existing = await tx.categoryBudget.findFirst({
+          where: {
+            userId: user.id,
+            category: {
+              equals: input.category,
+              mode: "insensitive",
+            },
+          },
+          select: { id: true },
+        });
+
+        if (existing) {
+          throw new Error(
+            "A budget for this category already exists. Edit the existing budget instead."
+          );
+        }
+
+        return tx.categoryBudget.create({
+          data: {
+            category: input.category,
+            amount: input.amount,
+            currency: user.baseCurrency || "USD",
+            userId: user.id,
+          },
+        });
+      },
+      {
+        isolationLevel: "Serializable",
+      }
+    );
+
+    revalidatePath("/dashboard");
+
+    return {
+      ...created,
+      amount: Number(created.amount),
+    };
+  } catch (error) {
+    if (error?.code === "P2002" || error?.code === "P2034") {
+      throw new Error(
+        "A budget for this category already exists. Edit the existing budget instead."
+      );
+    }
+
+    throw error;
+  }
+}
+
 export async function updateCategoryBudget(id, amount) {
   const user = await getAuthenticatedUser();
 
   const safeId = z.string().uuid().parse(id);
-
-  const safeAmount = z.coerce
-    .number()
-    .finite()
-    .positive()
-    .max(9_999_999_999.99)
-    .parse(amount);
+  const safeAmount = amountSchema.parse(amount);
 
   const result = await db.categoryBudget.updateMany({
     where: {
@@ -140,23 +201,55 @@ export async function updateCategoryBudget(id, amount) {
   };
 }
 
-export async function createCategoryBudget(data) {
+export async function updateCategoryBudgetRollover(
+  id,
+  enabled
+) {
   const user = await getAuthenticatedUser();
-  const input = categoryBudgetInputSchema.parse(data ?? {});
 
-  const created = await db.categoryBudget.create({
+  const safeId = z.string().uuid().parse(id);
+  const safeEnabled = z.boolean().parse(enabled);
+
+  const result = await db.categoryBudget.updateMany({
+    where: {
+      id: safeId,
+      userId: user.id,
+    },
     data: {
-      category: input.category,
-      amount: input.amount,
-      currency: user.baseCurrency || "USD",
+      rollover: safeEnabled,
+    },
+  });
+
+  if (result.count === 0) {
+    throw new Error(
+      "Budget not found or you do not have permission to update it."
+    );
+  }
+
+  revalidatePath("/dashboard");
+
+  return { success: true };
+}
+
+export async function deleteCategoryBudget(id) {
+  const user = await getAuthenticatedUser();
+
+  const safeId = z.string().uuid().parse(id);
+
+  const result = await db.categoryBudget.deleteMany({
+    where: {
+      id: safeId,
       userId: user.id,
     },
   });
 
+  if (result.count === 0) {
+    throw new Error(
+      "Budget not found or you do not have permission to delete it."
+    );
+  }
+
   revalidatePath("/dashboard");
 
-  return {
-    ...created,
-    amount: Number(created.amount),
-  };
+  return { success: true };
 }

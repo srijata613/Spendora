@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -31,19 +32,19 @@ export default function Header() {
         </Link>
 
         <div className="hidden items-center gap-8 md:flex">
-          <a
+          <Link
             href="/#features"
             className="text-sm font-medium text-slate-600 transition hover:text-violet-600"
           >
             Features
-          </a>
+          </Link>
 
-          <a
+          <Link
             href="/#how-it-works"
             className="text-sm font-medium text-slate-600 transition hover:text-violet-600"
           >
             How it works
-          </a>
+          </Link>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">

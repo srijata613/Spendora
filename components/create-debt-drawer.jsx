@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -11,7 +10,6 @@ import {
   DrawerHeader,
   DrawerTitle,
   DrawerFooter,
-  DrawerClose,
   DrawerTrigger,
 } from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
@@ -23,14 +21,25 @@ export default function CreateDebtDrawer({
 }) {
   const router = useRouter();
 
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [balance, setBalance] = useState("");
   const [interestRate, setInterestRate] = useState("");
   const [minimumPayment, setMinimumPayment] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const handleCreate = async () => {
-    if (!name.trim() || !balance || saving) return;
+  async function handleCreate(event) {
+    event.preventDefault();
+
+    if (
+      !name.trim() ||
+      !balance ||
+      interestRate === "" ||
+      minimumPayment === "" ||
+      saving
+    ) {
+      return;
+    }
 
     setSaving(true);
 
@@ -43,10 +52,9 @@ export default function CreateDebtDrawer({
       });
 
       if (!result?.success) {
-        toast.error(
+        throw new Error(
           result?.message || "Could not create debt."
         );
-        return;
       }
 
       toast.success("Debt added.");
@@ -55,6 +63,7 @@ export default function CreateDebtDrawer({
       setBalance("");
       setInterestRate("");
       setMinimumPayment("");
+      setOpen(false);
 
       router.refresh();
     } catch (error) {
@@ -64,10 +73,13 @@ export default function CreateDebtDrawer({
     } finally {
       setSaving(false);
     }
-  };
+  }
 
   return (
-    <Drawer>
+    <Drawer
+      open={open}
+      onOpenChange={setOpen}
+    >
       <DrawerTrigger asChild>
         {children}
       </DrawerTrigger>
@@ -77,57 +89,119 @@ export default function CreateDebtDrawer({
           <DrawerTitle>Add Debt</DrawerTitle>
         </DrawerHeader>
 
-        <div className="space-y-3 p-4">
-          <Input
-            placeholder="Debt name (Credit Card, Loan...)"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={100}
-          />
+        <form
+          onSubmit={handleCreate}
+          className="space-y-3 p-4"
+        >
+          <div className="space-y-1">
+            <label
+              htmlFor="debt-name"
+              className="text-sm font-medium"
+            >
+              Debt name
+            </label>
 
-          <Input
-            placeholder={`Outstanding balance (${currency})`}
-            type="number"
-            min="0.01"
-            max="9999999999.99"
-            step="0.01"
-            value={balance}
-            onChange={(event) => setBalance(event.target.value)}
-          />
+            <Input
+              id="debt-name"
+              placeholder="Credit Card, Personal Loan..."
+              value={name}
+              onChange={(event) =>
+                setName(event.target.value)
+              }
+              maxLength={100}
+              required
+            />
+          </div>
 
-          <Input
-            placeholder="Interest rate (%)"
-            type="number"
-            min="0"
-            max="1000"
-            step="0.01"
-            value={interestRate}
-            onChange={(event) => setInterestRate(event.target.value)}
-          />
+          <div className="space-y-1">
+            <label
+              htmlFor="debt-balance"
+              className="text-sm font-medium"
+            >
+              Outstanding balance ({currency})
+            </label>
 
-          <Input
-            placeholder={`Minimum payment (${currency})`}
-            type="number"
-            min="0"
-            max="9999999999.99"
-            step="0.01"
-            value={minimumPayment}
-            onChange={(event) => setMinimumPayment(event.target.value)}
-          />
-        </div>
+            <Input
+              id="debt-balance"
+              type="number"
+              min="0.01"
+              max="9999999999.99"
+              step="0.01"
+              value={balance}
+              onChange={(event) =>
+                setBalance(event.target.value)
+              }
+              required
+            />
+          </div>
 
-        <DrawerFooter>
-          <Button
-            onClick={handleCreate}
-            disabled={saving || !name.trim() || !balance}
-          >
-            {saving ? "Creating..." : "Create Debt"}
-          </Button>
+          <div className="space-y-1">
+            <label
+              htmlFor="debt-interest"
+              className="text-sm font-medium"
+            >
+              Annual interest rate (%)
+            </label>
 
-          <DrawerClose asChild>
-            <Button variant="outline">Cancel</Button>
-          </DrawerClose>
-        </DrawerFooter>
+            <Input
+              id="debt-interest"
+              type="number"
+              min="0"
+              max="1000"
+              step="0.01"
+              value={interestRate}
+              onChange={(event) =>
+                setInterestRate(event.target.value)
+              }
+              required
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="debt-minimum-payment"
+              className="text-sm font-medium"
+            >
+              Minimum monthly payment ({currency})
+            </label>
+
+            <Input
+              id="debt-minimum-payment"
+              type="number"
+              min="0"
+              max="9999999999.99"
+              step="0.01"
+              value={minimumPayment}
+              onChange={(event) =>
+                setMinimumPayment(event.target.value)
+              }
+              required
+            />
+          </div>
+
+          <DrawerFooter className="px-0 pb-0">
+            <Button
+              type="submit"
+              disabled={
+                saving ||
+                !name.trim() ||
+                !balance ||
+                interestRate === "" ||
+                minimumPayment === ""
+              }
+            >
+              {saving ? "Creating..." : "Create Debt"}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOpen(false)}
+            >
+              Cancel
+            </Button>
+          </DrawerFooter>
+        </form>
       </DrawerContent>
     </Drawer>
   );

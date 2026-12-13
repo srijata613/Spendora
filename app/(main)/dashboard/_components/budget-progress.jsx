@@ -1,4 +1,3 @@
-
 "use client";
 
 import CreateBudgetDrawer from "@/components/create-budget-drawer";
@@ -21,16 +20,28 @@ export function BudgetProgress({
 
   const hasVerifiedExpenses =
     conversionAvailable &&
+    currentExpenses !== null &&
+    currentExpenses !== undefined &&
     Number.isFinite(Number(currentExpenses));
 
   const spent = hasVerifiedExpenses
     ? Number(currentExpenses)
     : null;
 
-  const percentage =
+  const rawPercentage =
     budget > 0 && spent !== null
-      ? Math.min((spent / budget) * 100, 100)
+      ? (spent / budget) * 100
       : 0;
+
+  const barPercentage = Math.min(
+    Math.max(rawPercentage, 0),
+    100
+  );
+
+  const isOverspent =
+    budget > 0 &&
+    spent !== null &&
+    spent > budget;
 
   return (
     <Card>
@@ -38,7 +49,10 @@ export function BudgetProgress({
         <CardTitle>Monthly Budget</CardTitle>
 
         {budget > 0 && (
-          <CreateBudgetDrawer currency={currency}>
+          <CreateBudgetDrawer
+            currency={currency}
+            initialAmount={budget}
+          >
             <button
               type="button"
               className="rounded-md p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -52,7 +66,10 @@ export function BudgetProgress({
 
       <CardContent>
         {budget === 0 ? (
-          <CreateBudgetDrawer currency={currency}>
+          <CreateBudgetDrawer
+            currency={currency}
+            initialAmount={0}
+          >
             <button
               type="button"
               className="text-sm text-muted-foreground hover:text-foreground"
@@ -67,35 +84,65 @@ export function BudgetProgress({
             </p>
 
             <p className="text-sm text-muted-foreground">
-              Spending total unavailable until exchange rates can be verified.
+              Spending total unavailable until exchange rates
+              can be verified.
             </p>
           </div>
         ) : (
           <>
-            <p className="mb-2 text-sm text-muted-foreground">
-              {formatCurrency(spent, currency)} of{" "}
-              {formatCurrency(budget, currency)} spent
-            </p>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="text-muted-foreground">
+                {formatCurrency(spent, currency)} spent
+              </span>
 
-            <div className="h-2 w-full rounded-full bg-muted">
+              <span
+                className={
+                  isOverspent
+                    ? "font-semibold text-red-500"
+                    : "text-muted-foreground"
+                }
+              >
+                {rawPercentage.toFixed(1)}%
+              </span>
+            </div>
+
+            <div
+              className="h-2 w-full overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-label="Monthly budget usage"
+              aria-valuenow={Math.min(rawPercentage, 100)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
               <div
-                className={`h-2 rounded-full ${
-                  percentage >= 100
+                className={`h-2 rounded-full transition-all ${
+                  isOverspent
                     ? "bg-red-500"
-                    : percentage >= 80
+                    : rawPercentage >= 80
                       ? "bg-amber-500"
                       : "bg-green-500"
                 }`}
-                style={{ width: `${percentage}%` }}
+                style={{
+                  width: `${barPercentage}%`,
+                }}
               />
             </div>
 
-            <p className="mt-2 text-xs text-muted-foreground">
-              {formatCurrency(
-                Math.max(budget - spent, 0),
-                currency
-              )}{" "}
-              remaining
+            {isOverspent ? (
+              <p className="mt-2 text-xs font-medium text-red-500">
+                You are{" "}
+                {formatCurrency(spent - budget, currency)}{" "}
+                over your monthly budget.
+              </p>
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">
+                {formatCurrency(budget - spent, currency)}{" "}
+                remaining
+              </p>
+            )}
+
+            <p className="mt-1 text-xs text-muted-foreground">
+              Monthly limit: {formatCurrency(budget, currency)}
             </p>
           </>
         )}
