@@ -25,9 +25,18 @@ model User {
 
   accountMembers AccountMember[]
 
-  debtRepaymentPlan    DebtRepaymentPlan?
-  debtPayments         DebtPayment[]
+  debtRepaymentPlan      DebtRepaymentPlan?
+  debtPayments           DebtPayment[]
   assistantConversations AssistantConversation[]
+
+  notifications            Notification[]
+  notificationPreference   NotificationPreference?
+  billPayments             BillPayment[]
+  savingsGoals             SavingsGoal[]
+  savingsGoalContributions SavingsGoalContribution[]
+  assets                   Asset[]
+  manualLiabilities        ManualLiability[]
+  netWorthSnapshots        NetWorthSnapshot[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -47,8 +56,9 @@ model Account {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  transactions Transaction[]
-  members      AccountMember[]
+  transactions      Transaction[]
+  members           AccountMember[]
+  goalContributions SavingsGoalContribution[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -100,6 +110,8 @@ model Transaction {
   accountId String
   account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
+  savingsGoalContribution SavingsGoalContribution?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -145,13 +157,13 @@ model CategoryBudget {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([userId])
   @@unique([userId, category])
+  @@index([userId])
   @@map("category_budgets")
 }
 
 model Bill {
-  id   String  @id @default(uuid())
+  id   String @id @default(uuid())
   name String
 
   amount   Decimal @db.Decimal(12, 2)
@@ -171,11 +183,34 @@ model Bill {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  payments BillPayment[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([userId])
   @@index([userId, dueDate, status, isActive])
+}
+
+model BillPayment {
+  id String @id @default(uuid())
+
+  amount   Decimal  @db.Decimal(12, 2)
+  currency String   @default("USD")
+  paidAt   DateTime @default(now())
+  note     String?
+
+  billId String
+  bill   Bill   @relation(fields: [billId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([billId, paidAt])
+  @@index([userId, paidAt])
+  @@map("bill_payments")
 }
 
 model Debt {
@@ -188,6 +223,10 @@ model Debt {
 
   currency String @default("USD")
 
+  // Day of month when the minimum payment is normally due.
+  // Null means the user has not configured a due day.
+  paymentDueDay Int?
+
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -197,6 +236,7 @@ model Debt {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+  @@index([userId, paymentDueDay])
   @@map("debts")
 }
 
@@ -220,7 +260,7 @@ model DebtRepaymentPlan {
 model DebtPayment {
   id String @id @default(uuid())
 
-  amount Decimal @db.Decimal(12, 2)
+  amount Decimal  @db.Decimal(12, 2)
   paidAt DateTime @default(now())
   note   String?  @db.Text
 
@@ -267,6 +307,224 @@ model AssistantMessage {
 
   @@index([conversationId, createdAt])
   @@map("assistant_messages")
+}
+
+model Notification {
+  id String @id @default(uuid())
+
+  type    String
+  title   String
+  message String  @db.Text
+  href    String?
+
+  // Stable identifier prevents repeated scheduled notifications.
+  dedupeKey String
+
+  readAt DateTime?
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id String @id @default(uuid())
+
+  inAppEnabled       Boolean @default(true)
+  budgetAlerts       Boolean @default(true)
+  billReminders      Boolean @default(true)
+  recurringReminders Boolean @default(true)
+  debtReminders      Boolean @default(true)
+  savingsMilestones  Boolean @default(true)
+
+  daysAhead Int @default(3)
+
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("notification_preferences")
+}
+
+model SavingsGoal {
+  id String @id @default(uuid())
+
+  name        String
+  description String? @db.Text
+
+  targetAmount Decimal @db.Decimal(12, 2)
+  currency     String  @default("USD")
+
+  targetDate DateTime?
+
+  recurringContributionAmount Decimal?  @db.Decimal(12, 2)
+  contributionFrequency       String?
+  nextContributionDate        DateTime?
+
+  status String @default("ACTIVE")
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  contributions SavingsGoalContribution[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([userId, targetDate])
+  @@index([status, nextContributionDate])
+  @@map("savings_goals")
+}
+
+model SavingsGoalContribution {
+  id String @id @default(uuid())
+
+  amount   Decimal @db.Decimal(12, 2)
+  currency String  @default("USD")
+
+  contributionDate DateTime @default(now())
+  note             String?  @db.Text
+
+  goalId String
+  goal   SavingsGoal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  accountId String?
+  account   Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  // Optional evidence transaction. A transaction can only be linked once.
+  transactionId String?      @unique
+  transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([goalId, contributionDate])
+  @@index([userId, contributionDate])
+  @@map("savings_goal_contributions")
+}
+
+model Asset {
+  id String @id @default(uuid())
+
+  name        String
+  category    String
+  description String? @db.Text
+
+  purchaseValue Decimal? @db.Decimal(12, 2)
+  currentValue  Decimal  @db.Decimal(12, 2)
+  currency      String   @default("USD")
+
+  acquiredAt   DateTime?
+  lastValuedAt DateTime  @default(now())
+
+  isActive Boolean @default(true)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  valuations AssetValuation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, isActive])
+  @@index([userId, category])
+  @@map("assets")
+}
+
+model AssetValuation {
+  id String @id @default(uuid())
+
+  value    Decimal  @db.Decimal(12, 2)
+  currency String   @default("USD")
+  valuedAt DateTime @default(now())
+  note     String?
+
+  assetId String
+  asset   Asset  @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([assetId, valuedAt])
+  @@map("asset_valuations")
+}
+
+model ManualLiability {
+  id String @id @default(uuid())
+
+  name     String
+  category String
+
+  balance      Decimal @db.Decimal(12, 2)
+  currency     String  @default("USD")
+  interestRate Float?
+
+  dueDate DateTime?
+
+  notes    String? @db.Text
+  isActive Boolean @default(true)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  valuations LiabilityValuation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, isActive])
+  @@index([userId, dueDate])
+  @@map("manual_liabilities")
+}
+
+model LiabilityValuation {
+  id String @id @default(uuid())
+
+  balance  Decimal  @db.Decimal(12, 2)
+  currency String   @default("USD")
+  valuedAt DateTime @default(now())
+  note     String?
+
+  liabilityId String
+  liability   ManualLiability @relation(fields: [liabilityId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([liabilityId, valuedAt])
+  @@map("liability_valuations")
+}
+
+model NetWorthSnapshot {
+  id String @id @default(uuid())
+
+  monthStart DateTime @db.Date
+
+  totalAssets      Decimal @db.Decimal(14, 2)
+  totalLiabilities Decimal @db.Decimal(14, 2)
+  netWorth         Decimal @db.Decimal(14, 2)
+
+  currency String
+  details  Json?
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, monthStart])
+  @@index([userId, monthStart])
+  @@map("net_worth_snapshots")
 }
 
 model AccountDeletionRequest {

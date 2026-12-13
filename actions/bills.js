@@ -11,7 +11,11 @@ const billIdSchema = z.string().uuid();
 
 const billInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  amount: z.coerce.number().finite().positive().max(9_999_999_999.99),
+  amount: z.coerce
+    .number()
+    .finite()
+    .positive()
+    .max(9_999_999_999.99),
   dueDate: z.coerce.date(),
   recurringInterval: z.enum([
     "DAILY",
@@ -28,7 +32,10 @@ async function getAuthenticatedUser() {
 
   const user = await db.user.findUnique({
     where: { clerkUserId: userId },
-    select: { id: true, baseCurrency: true },
+    select: {
+      id: true,
+      baseCurrency: true,
+    },
   });
 
   if (!user) throw new Error("User not found");
@@ -61,7 +68,7 @@ export async function createBill(data) {
     });
 
     revalidatePath("/dashboard");
-    revalidatePath("/bills");
+    revalidatePath("/calendar");
 
     return {
       success: true,
@@ -140,16 +147,11 @@ export async function updateBill(id, data) {
       data: {
         name: input.name,
         amount: input.amount,
-
-        // Preserve the original bill currency.
         currency: existingBill.currency,
-
         dueDate: input.dueDate,
         recurringInterval: input.recurringInterval || null,
-
         status: "PENDING",
         isActive: true,
-
         lastPaidAt: null,
         lastReminderSentAt: null,
       },
@@ -162,7 +164,7 @@ export async function updateBill(id, data) {
     }
 
     revalidatePath("/dashboard");
-    revalidatePath("/bills");
+    revalidatePath("/calendar");
 
     return { success: true };
   } catch (error) {
@@ -175,77 +177,103 @@ export async function updateBill(id, data) {
   }
 }
 
-export async function markBillPaid(id) {
+export async function markBillPaid(id, note) {
   try {
     const user = await getAuthenticatedUser();
     const safeId = billIdSchema.parse(id);
 
-    const bill = await db.bill.findFirst({
-      where: {
+    const safeNote = z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .nullable()
+      .parse(note);
+
+    const now = new Date();
+
+    const payment = await db.$transaction(async (tx) => {
+      const bill = await tx.bill.findFirst({
+        where: {
+          id: safeId,
+          userId: user.id,
+          isActive: true,
+          status: "PENDING",
+        },
+      });
+
+      if (!bill) {
+        throw new Error(
+          "Bill not found or already marked as paid."
+        );
+      }
+
+      const concurrencyGuard = {
         id: safeId,
         userId: user.id,
         isActive: true,
         status: "PENDING",
-      },
+        dueDate: bill.dueDate,
+        recurringInterval: bill.recurringInterval,
+        updatedAt: bill.updatedAt,
+      };
+
+      let updateResult;
+
+      if (bill.recurringInterval) {
+        const nextDueDate = addRecurringInterval(
+          bill.dueDate,
+          bill.recurringInterval
+        );
+
+        updateResult = await tx.bill.updateMany({
+          where: concurrencyGuard,
+          data: {
+            dueDate: nextDueDate,
+            lastPaidAt: now,
+            lastReminderSentAt: null,
+          },
+        });
+      } else {
+        updateResult = await tx.bill.updateMany({
+          where: concurrencyGuard,
+          data: {
+            status: "PAID",
+            lastPaidAt: now,
+          },
+        });
+      }
+
+      if (updateResult.count !== 1) {
+        throw new Error(
+          "This bill was modified or already paid. Refresh and try again."
+        );
+      }
+
+      // Payment history is written in the same transaction
+      // as the bill update, preventing an orphan payment.
+      return tx.billPayment.create({
+        data: {
+          billId: bill.id,
+          userId: user.id,
+          amount: bill.amount,
+          currency: bill.currency,
+          paidAt: now,
+          note: safeNote || null,
+        },
+      });
     });
 
-    if (!bill) {
-      throw new Error("Bill not found or already marked as paid.");
-    }
-
-    const now = new Date();
-
-    // Match the exact bill version that was originally read.
-    const concurrencyGuard = {
-      id: safeId,
-      userId: user.id,
-      isActive: true,
-      status: "PENDING",
-      dueDate: bill.dueDate,
-      recurringInterval: bill.recurringInterval,
-      updatedAt: bill.updatedAt,
-    };
-
-    if (bill.recurringInterval) {
-      const nextDueDate = addRecurringInterval(
-        bill.dueDate,
-        bill.recurringInterval
-      );
-
-      const result = await db.bill.updateMany({
-        where: concurrencyGuard,
-        data: {
-          dueDate: nextDueDate,
-          lastPaidAt: now,
-          lastReminderSentAt: null,
-        },
-      });
-
-      if (result.count !== 1) {
-        throw new Error(
-          "This bill was modified or already paid. Refresh and try again."
-        );
-      }
-    } else {
-      const result = await db.bill.updateMany({
-        where: concurrencyGuard,
-        data: {
-          status: "PAID",
-          lastPaidAt: now,
-        },
-      });
-
-      if (result.count !== 1) {
-        throw new Error(
-          "This bill was modified or already paid. Refresh and try again."
-        );
-      }
-    }
-
     revalidatePath("/dashboard");
-    revalidatePath("/bills");
+    revalidatePath("/calendar");
 
-    return { success: true };
+    return {
+      success: true,
+      payment: {
+        ...payment,
+        amount: Number(payment.amount),
+      },
+    };
   } catch (error) {
     console.error("Mark bill paid failed:", error);
 
@@ -273,7 +301,7 @@ export async function deleteBill(id) {
     }
 
     revalidatePath("/dashboard");
-    revalidatePath("/bills");
+    revalidatePath("/calendar");
 
     return { success: true };
   } catch (error) {
