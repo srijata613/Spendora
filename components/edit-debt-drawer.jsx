@@ -34,6 +34,12 @@ export default function EditDebtDrawer({
       0
     )
   );
+  const [paymentDueDay, setPaymentDueDay] = useState(
+    debt.paymentDueDay
+      ? String(debt.paymentDueDay)
+      : ""
+  );
+
   const [saving, setSaving] = useState(false);
 
   function handleOpenChange(nextOpen) {
@@ -46,6 +52,11 @@ export default function EditDebtDrawer({
           debt.minimumPayment ??
           0
         )
+      );
+      setPaymentDueDay(
+        debt.paymentDueDay
+          ? String(debt.paymentDueDay)
+          : ""
       );
     }
 
@@ -64,6 +75,7 @@ export default function EditDebtDrawer({
         name,
         interestRate,
         minimumPayment,
+        paymentDueDay: paymentDueDay || null,
       });
 
       if (!result?.success) {
@@ -165,6 +177,28 @@ export default function EditDebtDrawer({
                 setMinimumPayment(event.target.value)
               }
               required
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor={`edit-debt-due-day-${debt.id}`}
+              className="text-sm font-medium"
+            >
+              Monthly payment due day (optional)
+            </label>
+
+            <Input
+              id={`edit-debt-due-day-${debt.id}`}
+              type="number"
+              min="1"
+              max="28"
+              step="1"
+              value={paymentDueDay}
+              onChange={(event) =>
+                setPaymentDueDay(event.target.value)
+              }
+              placeholder="Example: 5"
             />
           </div>
 

@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState } from "react";
@@ -26,6 +27,7 @@ export default function CreateDebtDrawer({
   const [balance, setBalance] = useState("");
   const [interestRate, setInterestRate] = useState("");
   const [minimumPayment, setMinimumPayment] = useState("");
+  const [paymentDueDay, setPaymentDueDay] = useState("");
   const [saving, setSaving] = useState(false);
 
   async function handleCreate(event) {
@@ -49,6 +51,7 @@ export default function CreateDebtDrawer({
         balance,
         interestRate,
         minimumPayment,
+        paymentDueDay: paymentDueDay || null,
       });
 
       if (!result?.success) {
@@ -63,6 +66,7 @@ export default function CreateDebtDrawer({
       setBalance("");
       setInterestRate("");
       setMinimumPayment("");
+      setPaymentDueDay("");
       setOpen(false);
 
       router.refresh();
@@ -177,6 +181,33 @@ export default function CreateDebtDrawer({
               }
               required
             />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="debt-due-day"
+              className="text-sm font-medium"
+            >
+              Monthly payment due day (optional)
+            </label>
+
+            <Input
+              id="debt-due-day"
+              type="number"
+              min="1"
+              max="28"
+              step="1"
+              value={paymentDueDay}
+              onChange={(event) =>
+                setPaymentDueDay(event.target.value)
+              }
+              placeholder="Example: 5"
+            />
+
+            <p className="text-xs text-muted-foreground">
+              Use a day from 1 to 28. This adds a monthly
+              reminder to your Financial Calendar.
+            </p>
           </div>
 
           <DrawerFooter className="px-0 pb-0">

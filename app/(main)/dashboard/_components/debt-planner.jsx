@@ -614,6 +614,9 @@ export default function DebtPlanner({
                           debt.minimumPayment,
                           displayCurrency
                         )}
+                        {debt.paymentDueDay
+                          ? ` · Due day ${debt.paymentDueDay}`
+                          : ""}
                       </p>
                     </div>
 

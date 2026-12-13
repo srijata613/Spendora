@@ -18,6 +18,14 @@ const amountSchema = z.coerce
   .min(0)
   .max(MAX_AMOUNT);
 
+const dueDaySchema = z.preprocess(
+  (value) =>
+    value === "" || value === null || value === undefined
+      ? null
+      : Number(value),
+  z.number().int().min(1).max(28).nullable()
+);
+
 const debtSchema = z.object({
   name: z.string().trim().min(1).max(100),
   balance: z.coerce
@@ -31,6 +39,7 @@ const debtSchema = z.object({
     .min(0)
     .max(1000),
   minimumPayment: amountSchema,
+  paymentDueDay: dueDaySchema.optional(),
 });
 
 const debtUpdateSchema = z.object({
@@ -41,6 +50,7 @@ const debtUpdateSchema = z.object({
     .min(0)
     .max(1000),
   minimumPayment: amountSchema,
+  paymentDueDay: dueDaySchema.optional(),
 });
 
 const planSchema = z.object({
@@ -111,6 +121,7 @@ export async function getDebtPlannerData() {
         },
       },
     }),
+
     db.debtRepaymentPlan.findUnique({
       where: { userId: user.id },
     }),
@@ -209,7 +220,9 @@ export async function getDebtPlannerData() {
         ),
         originalCurrency: debt.currency || baseCurrency,
       })),
+
       currency: baseCurrency,
+
       plan: {
         strategy: storedPlan?.strategy || "AVALANCHE",
         extraMonthlyPayment: storedPlan
@@ -217,6 +230,7 @@ export async function getDebtPlannerData() {
           : 0,
         currency: baseCurrency,
       },
+
       conversionAvailable: false,
       rateDate: null,
     };
@@ -235,13 +249,18 @@ export async function createDebt(data) {
 
     const debt = await db.debt.create({
       data: {
-        ...input,
+        name: input.name,
+        balance: input.balance,
+        interestRate: input.interestRate,
+        minimumPayment: input.minimumPayment,
+        paymentDueDay: input.paymentDueDay ?? null,
         currency: user.baseCurrency || "USD",
         userId: user.id,
       },
     });
 
     revalidatePath("/dashboard");
+    revalidatePath("/calendar");
 
     return {
       success: true,
@@ -268,7 +287,12 @@ export async function updateDebtDetails(id, data) {
         id: safeId,
         userId: user.id,
       },
-      data: input,
+      data: {
+        name: input.name,
+        interestRate: input.interestRate,
+        minimumPayment: input.minimumPayment,
+        paymentDueDay: input.paymentDueDay ?? null,
+      },
     });
 
     if (result.count !== 1) {
@@ -289,6 +313,7 @@ export async function updateDebtDetails(id, data) {
     });
 
     revalidatePath("/dashboard");
+    revalidatePath("/calendar");
 
     return {
       success: true,
@@ -352,7 +377,6 @@ export async function recordDebtPayment(data) {
   try {
     const user = await getAuthenticatedUser();
     const input = paymentSchema.parse(data ?? {});
-
     const amount = Number(input.amount.toFixed(2));
 
     const result = await db.$transaction(async (tx) => {
@@ -415,11 +439,13 @@ export async function recordDebtPayment(data) {
       return {
         payment,
         remainingBalance: Number(updatedDebt.balance),
-        currency: debt.currency || user.baseCurrency || "USD",
+        currency:
+          debt.currency || user.baseCurrency || "USD",
       };
     });
 
     revalidatePath("/dashboard");
+    revalidatePath("/calendar");
 
     return {
       success: true,
@@ -456,6 +482,7 @@ export async function deleteDebt(id) {
     }
 
     revalidatePath("/dashboard");
+    revalidatePath("/calendar");
 
     return { success: true };
   } catch (error) {
