@@ -1,3 +1,4 @@
+
 "use server";
 
 import { db } from "@/lib/prisma";
@@ -9,32 +10,42 @@ import {
   getExchangeRatesToBase,
 } from "@/lib/currency";
 
+const MAX_AMOUNT = 9_999_999_999.99;
+
+const amountSchema = z.coerce
+  .number()
+  .finite()
+  .min(0)
+  .max(MAX_AMOUNT);
+
 const debtSchema = z.object({
   name: z.string().trim().min(1).max(100),
   balance: z.coerce
     .number()
     .finite()
     .positive()
-    .max(9_999_999_999.99),
+    .max(MAX_AMOUNT),
   interestRate: z.coerce
     .number()
     .finite()
     .min(0)
     .max(1000),
-  minimumPayment: z.coerce
+  minimumPayment: amountSchema,
+});
+
+const debtUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  interestRate: z.coerce
     .number()
     .finite()
     .min(0)
-    .max(9_999_999_999.99),
+    .max(1000),
+  minimumPayment: amountSchema,
 });
 
 const planSchema = z.object({
   strategy: z.enum(["SNOWBALL", "AVALANCHE"]),
-  extraMonthlyPayment: z.coerce
-    .number()
-    .finite()
-    .min(0)
-    .max(9_999_999_999.99),
+  extraMonthlyPayment: amountSchema,
 });
 
 const paymentSchema = z.object({
@@ -43,7 +54,7 @@ const paymentSchema = z.object({
     .number()
     .finite()
     .positive()
-    .max(9_999_999_999.99),
+    .max(MAX_AMOUNT),
   note: z.string().trim().max(200).optional(),
 });
 
@@ -76,6 +87,15 @@ function serializePayment(payment) {
   };
 }
 
+function serializeDebt(debt) {
+  return {
+    ...debt,
+    balance: Number(debt.balance),
+    minimumPayment: Number(debt.minimumPayment),
+    payments: debt.payments?.map(serializePayment) || [],
+  };
+}
+
 export async function getDebtPlannerData() {
   const user = await getAuthenticatedUser();
   const baseCurrency = user.baseCurrency || "USD";
@@ -95,12 +115,6 @@ export async function getDebtPlannerData() {
       where: { userId: user.id },
     }),
   ]);
-
-  const defaultPlan = {
-    strategy: "AVALANCHE",
-    extraMonthlyPayment: 0,
-    currency: baseCurrency,
-  };
 
   if (records.length === 0 && !storedPlan) {
     return {
@@ -136,9 +150,7 @@ export async function getDebtPlannerData() {
       );
 
       return {
-        id: debt.id,
-        name: debt.name,
-        interestRate: debt.interestRate,
+        ...serializeDebt(debt),
 
         balance: convertAmount(
           originalBalance,
@@ -158,10 +170,6 @@ export async function getDebtPlannerData() {
         originalBalance,
         originalMinimumPayment,
         originalCurrency,
-
-        createdAt: debt.createdAt,
-
-        payments: debt.payments.map(serializePayment),
       };
     });
 
@@ -193,24 +201,20 @@ export async function getDebtPlannerData() {
 
     return {
       debts: records.map((debt) => ({
-        id: debt.id,
-        name: debt.name,
-        balance: Number(debt.balance),
-        minimumPayment: Number(debt.minimumPayment),
-        interestRate: debt.interestRate,
+        ...serializeDebt(debt),
         currency: debt.currency || baseCurrency,
         originalBalance: Number(debt.balance),
         originalMinimumPayment: Number(
           debt.minimumPayment
         ),
         originalCurrency: debt.currency || baseCurrency,
-        createdAt: debt.createdAt,
-        payments: debt.payments.map(serializePayment),
       })),
       currency: baseCurrency,
       plan: {
         strategy: storedPlan?.strategy || "AVALANCHE",
-        extraMonthlyPayment: null,
+        extraMonthlyPayment: storedPlan
+          ? null
+          : 0,
         currency: baseCurrency,
       },
       conversionAvailable: false,
@@ -221,7 +225,6 @@ export async function getDebtPlannerData() {
 
 export async function getUserDebts() {
   const result = await getDebtPlannerData();
-
   return result.debts;
 }
 
@@ -242,11 +245,7 @@ export async function createDebt(data) {
 
     return {
       success: true,
-      data: {
-        ...debt,
-        balance: Number(debt.balance),
-        minimumPayment: Number(debt.minimumPayment),
-      },
+      data: serializeDebt(debt),
     };
   } catch (error) {
     console.error("Create debt error:", error);
@@ -258,51 +257,104 @@ export async function createDebt(data) {
   }
 }
 
+export async function updateDebtDetails(id, data) {
+  try {
+    const user = await getAuthenticatedUser();
+    const safeId = z.string().uuid().parse(id);
+    const input = debtUpdateSchema.parse(data ?? {});
+
+    const result = await db.debt.updateMany({
+      where: {
+        id: safeId,
+        userId: user.id,
+      },
+      data: input,
+    });
+
+    if (result.count !== 1) {
+      throw new Error("Debt not found.");
+    }
+
+    const updated = await db.debt.findFirst({
+      where: {
+        id: safeId,
+        userId: user.id,
+      },
+      include: {
+        payments: {
+          orderBy: { paidAt: "desc" },
+          take: 5,
+        },
+      },
+    });
+
+    revalidatePath("/dashboard");
+
+    return {
+      success: true,
+      data: serializeDebt(updated),
+    };
+  } catch (error) {
+    console.error("Update debt error:", error);
+
+    return {
+      success: false,
+      message: error.message || "Could not update debt.",
+    };
+  }
+}
+
 export async function updateDebtRepaymentPlan(data) {
-  const user = await getAuthenticatedUser();
-  const input = planSchema.parse(data ?? {});
+  try {
+    const user = await getAuthenticatedUser();
+    const input = planSchema.parse(data ?? {});
+    const currency = user.baseCurrency || "USD";
 
-  const currency = user.baseCurrency || "USD";
+    const plan = await db.debtRepaymentPlan.upsert({
+      where: {
+        userId: user.id,
+      },
+      update: {
+        strategy: input.strategy,
+        extraMonthlyPayment: input.extraMonthlyPayment,
+        currency,
+      },
+      create: {
+        strategy: input.strategy,
+        extraMonthlyPayment: input.extraMonthlyPayment,
+        currency,
+        userId: user.id,
+      },
+    });
 
-  const plan = await db.debtRepaymentPlan.upsert({
-    where: {
-      userId: user.id,
-    },
-    update: {
-      strategy: input.strategy,
-      extraMonthlyPayment:
-        input.extraMonthlyPayment,
-      currency,
-    },
-    create: {
-      strategy: input.strategy,
-      extraMonthlyPayment:
-        input.extraMonthlyPayment,
-      currency,
-      userId: user.id,
-    },
-  });
+    revalidatePath("/dashboard");
 
-  revalidatePath("/dashboard");
+    return {
+      success: true,
+      data: {
+        ...plan,
+        extraMonthlyPayment: Number(
+          plan.extraMonthlyPayment
+        ),
+      },
+    };
+  } catch (error) {
+    console.error("Save debt plan error:", error);
 
-  return {
-    success: true,
-    data: {
-      ...plan,
-      extraMonthlyPayment: Number(
-        plan.extraMonthlyPayment
-      ),
-    },
-  };
+    return {
+      success: false,
+      message: error.message || "Could not save repayment plan.",
+    };
+  }
 }
 
 export async function recordDebtPayment(data) {
-  const user = await getAuthenticatedUser();
-  const input = paymentSchema.parse(data ?? {});
-
-  const amount = Number(input.amount.toFixed(2));
-
   try {
+    const user = await getAuthenticatedUser();
+    const input = paymentSchema.parse(data ?? {});
+
+    const amount = Number(input.amount.toFixed(2));
+
     const result = await db.$transaction(async (tx) => {
       const debt = await tx.debt.findFirst({
         where: {
@@ -337,7 +389,7 @@ export async function recordDebtPayment(data) {
 
       if (update.count !== 1) {
         throw new Error(
-          "The payment cannot exceed the current outstanding balance. Refresh and try again."
+          "Payment exceeds the current outstanding balance. Refresh and try again."
         );
       }
 
@@ -356,16 +408,13 @@ export async function recordDebtPayment(data) {
           userId: user.id,
         },
         select: {
-          id: true,
           balance: true,
         },
       });
 
       return {
         payment,
-        remainingBalance: Number(
-          updatedDebt.balance
-        ),
+        remainingBalance: Number(updatedDebt.balance),
         currency: debt.currency || user.baseCurrency || "USD",
       };
     });
@@ -375,8 +424,7 @@ export async function recordDebtPayment(data) {
     return {
       success: true,
       data: {
-        ...result.payment,
-        amount: Number(result.payment.amount),
+        ...serializePayment(result.payment),
         remainingBalance: result.remainingBalance,
         currency: result.currency,
       },
@@ -403,7 +451,7 @@ export async function deleteDebt(id) {
       },
     });
 
-    if (result.count === 0) {
+    if (result.count !== 1) {
       throw new Error("Debt not found.");
     }
 

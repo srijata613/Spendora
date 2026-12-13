@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useMemo, useState } from "react";
@@ -8,11 +9,36 @@ import {
   updateDebtRepaymentPlan,
 } from "@/actions/debt";
 import CreateDebtDrawer from "@/components/create-debt-drawer";
+import EditDebtDrawer from "@/components/edit-debt-drawer";
 import DebtPaymentDrawer from "@/components/debt-payment-drawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatCurrency } from "@/lib/currency-format";
 import { calculateDebtPayoff } from "@/lib/debt-payoff";
+import { Pencil, Trash2 } from "lucide-react";
+
+function formatMonth(value) {
+  if (!value) return "Not reached";
+
+  const key = String(value).slice(0, 7);
+  const [year, month] = key.split("-").map(Number);
+
+  const names = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  ];
+
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12
+  ) {
+    return "Not available";
+  }
+
+  return `${names[month - 1]} ${year}`;
+}
 
 export default function DebtPlanner({
   debts = [],
@@ -34,6 +60,7 @@ export default function DebtPlanner({
     );
 
   const [savingPlan, setSavingPlan] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
 
   const totalDebt = conversionAvailable
     ? debts.reduce(
@@ -41,6 +68,8 @@ export default function DebtPlanner({
         0
       )
     : null;
+
+  const extraAmount = Number(extraMonthlyPayment) || 0;
 
   const projection = useMemo(() => {
     if (!conversionAvailable || debts.length === 0) {
@@ -50,13 +79,34 @@ export default function DebtPlanner({
     return calculateDebtPayoff({
       debts,
       strategy,
-      extraMonthlyPayment:
-        Number(extraMonthlyPayment) || 0,
+      extraMonthlyPayment: extraAmount,
     });
   }, [
     debts,
     strategy,
-    extraMonthlyPayment,
+    extraAmount,
+    conversionAvailable,
+  ]);
+
+  const alternativeStrategy =
+    strategy === "AVALANCHE"
+      ? "SNOWBALL"
+      : "AVALANCHE";
+
+  const alternativeProjection = useMemo(() => {
+    if (!conversionAvailable || debts.length === 0) {
+      return null;
+    }
+
+    return calculateDebtPayoff({
+      debts,
+      strategy: alternativeStrategy,
+      extraMonthlyPayment: extraAmount,
+    });
+  }, [
+    debts,
+    alternativeStrategy,
+    extraAmount,
     conversionAvailable,
   ]);
 
@@ -84,7 +134,7 @@ export default function DebtPlanner({
 
       if (!result?.success) {
         throw new Error(
-          "Could not save the repayment plan."
+          result?.message || "Could not save the repayment plan."
         );
       }
 
@@ -101,31 +151,53 @@ export default function DebtPlanner({
 
   async function handleDelete(debt) {
     const confirmed = window.confirm(
-      `Delete "${debt.name}" and its payment history?`
+      `Delete "${debt.name}" and its repayment history? This cannot be undone.`
     );
 
-    if (!confirmed) return;
+    if (!confirmed || deletingId) return;
 
-    const result = await deleteDebt(debt.id);
+    setDeletingId(debt.id);
 
-    if (!result?.success) {
+    try {
+      const result = await deleteDebt(debt.id);
+
+      if (!result?.success) {
+        throw new Error(
+          result?.message || "Could not delete debt."
+        );
+      }
+
+      toast.success("Debt and its repayment history deleted.");
+      router.refresh();
+    } catch (error) {
       toast.error(
-        result?.message || "Could not delete debt."
+        error.message || "Could not delete debt."
       );
-      return;
+    } finally {
+      setDeletingId(null);
     }
-
-    toast.success("Debt deleted.");
-    router.refresh();
   }
 
-  function formatMonth(value) {
-    if (!value) return "Not available";
+  const comparisonAvailable =
+    projection?.available &&
+    alternativeProjection?.available &&
+    projection.paidOff &&
+    alternativeProjection.paidOff;
 
-    // Use a stable ISO month representation to avoid
-    // server/client locale differences during hydration.
-    return String(value).slice(0, 7);
-  }
+  const interestDifference = comparisonAvailable
+    ? Math.abs(
+        projection.totalInterest -
+        alternativeProjection.totalInterest
+      )
+    : 0;
+
+  const lowerInterestStrategy =
+    comparisonAvailable
+      ? projection.totalInterest <=
+        alternativeProjection.totalInterest
+        ? strategy
+        : alternativeStrategy
+      : null;
 
   return (
     <section className="space-y-5 rounded-xl border bg-card p-6">
@@ -136,13 +208,14 @@ export default function DebtPlanner({
           </h2>
 
           <p className="text-sm text-muted-foreground">
-            Plan repayments and track your outstanding balances.
+            Plan repayments, compare strategies and track
+            your outstanding balances.
           </p>
         </div>
 
         <CreateDebtDrawer currency={currency}>
           <Button variant="outline" size="sm">
-            + Add Debt
+            Add Debt
           </Button>
         </CreateDebtDrawer>
       </div>
@@ -169,23 +242,25 @@ export default function DebtPlanner({
 
             <div className="rounded-lg border p-4">
               <p className="text-xs text-muted-foreground">
-                Number of active debts
+                Active debts
               </p>
 
               <p className="mt-1 text-xl font-semibold">
-                {debts.filter(
-                  (debt) => Number(debt.balance) > 0
-                ).length}
+                {
+                  debts.filter(
+                    (debt) => Number(debt.balance) > 0
+                  ).length
+                }
               </p>
             </div>
           </div>
 
           {!conversionAvailable && (
-            <p className="rounded-lg border border-amber-300 p-3 text-sm text-amber-800">
+            <p className="rounded-lg border border-amber-300 p-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
               Exchange rates could not be verified. Debt
               balances remain visible in their original
-              currencies, but a combined repayment projection
-              is unavailable.
+              currencies, but combined repayment projections
+              are unavailable.
             </p>
           )}
 
@@ -196,7 +271,9 @@ export default function DebtPlanner({
               </h3>
 
               <p className="text-xs text-muted-foreground">
-                Choose which debt receives extra payments first.
+                Minimum payments are applied first. Extra
+                money and freed minimum payments go to the
+                highest-priority remaining debt.
               </p>
             </div>
 
@@ -254,8 +331,8 @@ export default function DebtPlanner({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
-                Minimum payments are applied first. The extra
-                amount is directed according to your strategy.
+                This is a projection setting. It does not
+                automatically send payments to lenders.
               </p>
 
               <Button
@@ -266,21 +343,19 @@ export default function DebtPlanner({
                   savingPlan || !conversionAvailable
                 }
               >
-                {savingPlan
-                  ? "Saving..."
-                  : "Save Plan"}
+                {savingPlan ? "Saving..." : "Save Plan"}
               </Button>
             </div>
           </div>
 
           {conversionAvailable && projection && (
-            <div className="space-y-3 rounded-lg border p-4">
+            <div className="space-y-4 rounded-lg border p-4">
               <h3 className="font-semibold">
                 Estimated payoff
               </h3>
 
               {!projection.available ? (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-amber-700">
                   {projection.reason}
                 </p>
               ) : (
@@ -293,8 +368,12 @@ export default function DebtPlanner({
 
                       <p className="text-lg font-semibold">
                         {projection.paidOff
-                          ? `${projection.months} months`
-                          : "Beyond projection"}
+                          ? `${projection.months} ${
+                              projection.months === 1
+                                ? "month"
+                                : "months"
+                            }`
+                          : "Not reached"}
                       </p>
                     </div>
 
@@ -313,7 +392,7 @@ export default function DebtPlanner({
 
                     <div>
                       <p className="text-xs text-muted-foreground">
-                        Projected payoff month
+                        Debt-free month
                       </p>
 
                       <p className="text-lg font-semibold">
@@ -332,14 +411,114 @@ export default function DebtPlanner({
                     </p>
                   )}
 
-                  <p className="text-xs text-muted-foreground">
-                    Estimates assume the interest rates and
-                    minimum payments stay unchanged. Fees,
-                    variable-rate changes and lender-specific
-                    payment rules are not included.
-                  </p>
+                  {comparisonAvailable && (
+                    <div className="rounded-lg bg-muted/50 p-3">
+                      <p className="text-sm font-medium">
+                        Snowball vs Avalanche
+                      </p>
 
-                  {projection.schedule.length > 0 && (
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        Based on your current balances and
+                        payment settings,{" "}
+                        <strong>{lowerInterestStrategy}</strong>{" "}
+                        has the lower projected interest cost
+                        by{" "}
+                        <strong>
+                          {formatCurrency(
+                            interestDifference,
+                            currency
+                          )}
+                        </strong>
+                        .
+                      </p>
+
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <p className="text-xs text-muted-foreground">
+                            {strategy} interest
+                          </p>
+
+                          <p className="font-semibold">
+                            {formatCurrency(
+                              projection.totalInterest,
+                              currency
+                            )}
+                          </p>
+
+                          <p className="text-xs text-muted-foreground">
+                            {projection.months} months
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-muted-foreground">
+                            {alternativeStrategy} interest
+                          </p>
+
+                          <p className="font-semibold">
+                            {formatCurrency(
+                              alternativeProjection.totalInterest,
+                              currency
+                            )}
+                          </p>
+
+                          <p className="text-xs text-muted-foreground">
+                            {alternativeProjection.months} months
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {projection.debts?.length > 0 && (
+                    <div className="space-y-2 border-t pt-3">
+                      <p className="text-sm font-medium">
+                        Projected payoff order
+                      </p>
+
+                      <div className="space-y-2">
+                        {projection.debts.map(
+                          (item, index) => (
+                            <div
+                              key={item.id}
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3"
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">
+                                  {index + 1}
+                                </span>
+
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium">
+                                    {item.name}
+                                  </p>
+
+                                  <p className="text-xs text-muted-foreground">
+                                    {item.payoffMonth === 0
+                                      ? "Already paid"
+                                      : item.payoffMonth
+                                        ? `Paid off in month ${item.payoffMonth}`
+                                        : "Not paid within projection"}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <p className="text-sm font-medium">
+                                {item.payoffMonth !== null
+                                  ? "Paid off"
+                                  : formatCurrency(
+                                      item.remainingBalance,
+                                      currency
+                                    )}
+                              </p>
+                            </div>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {projection.schedule?.length > 0 && (
                     <div className="space-y-2 border-t pt-3">
                       <p className="text-sm font-medium">
                         First projected payments
@@ -349,15 +528,9 @@ export default function DebtPlanner({
                         <table className="w-full text-left text-xs">
                           <thead className="text-muted-foreground">
                             <tr>
-                              <th className="py-2 pr-3">
-                                Month
-                              </th>
-                              <th className="py-2 pr-3">
-                                Payment
-                              </th>
-                              <th className="py-2 pr-3">
-                                Interest
-                              </th>
+                              <th className="py-2 pr-3">Month</th>
+                              <th className="py-2 pr-3">Payment</th>
+                              <th className="py-2 pr-3">Interest</th>
                               <th className="py-2 text-right">
                                 Remaining
                               </th>
@@ -405,6 +578,13 @@ export default function DebtPlanner({
                   )}
                 </>
               )}
+
+              <p className="text-xs text-muted-foreground">
+                Estimates assume fixed APRs and minimum
+                payments, monthly interest accrual and no
+                additional fees. They are not lender
+                statements or automatic payment instructions.
+              </p>
             </div>
           )}
 
@@ -446,6 +626,17 @@ export default function DebtPlanner({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    <EditDebtDrawer debt={debt}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                      >
+                        <Pencil className="mr-1 h-3.5 w-3.5" />
+                        Edit
+                      </Button>
+                    </EditDebtDrawer>
+
                     {Number(debt.originalBalance) > 0 && (
                       <DebtPaymentDrawer debt={debt}>
                         <Button
@@ -463,39 +654,45 @@ export default function DebtPlanner({
                       variant="ghost"
                       size="sm"
                       className="text-red-500 hover:text-red-600"
+                      disabled={deletingId === debt.id}
                       onClick={() => handleDelete(debt)}
                     >
-                      Delete
+                      <Trash2 className="mr-1 h-3.5 w-3.5" />
+                      {deletingId === debt.id
+                        ? "Deleting..."
+                        : "Delete"}
                     </Button>
                   </div>
 
                   {debt.payments?.length > 0 && (
-                    <div className="space-y-1 border-t pt-3">
+                    <div className="space-y-2 border-t pt-3">
                       <p className="text-xs font-medium text-muted-foreground">
                         Recent payments
                       </p>
 
-                      {debt.payments.slice(0, 3).map((payment) => (
-                        <div
-                          key={payment.id}
-                          className="flex justify-between gap-3 text-xs"
-                        >
-                          <span className="text-muted-foreground">
-                            {new Date(payment.paidAt).toISOString().slice(0, 10)}
-                            {payment.note
-                              ? ` · ${payment.note}`
-                              : ""}
-                          </span>
+                      {debt.payments.slice(0, 3).map(
+                        (payment) => (
+                          <div
+                            key={payment.id}
+                            className="flex justify-between gap-3 text-xs"
+                          >
+                            <span className="text-muted-foreground">
+                              {new Date(payment.paidAt).toISOString().slice(0, 10)}
+                              {payment.note
+                                ? ` · ${payment.note}`
+                                : ""}
+                            </span>
 
-                          <span className="font-medium">
-                            {formatCurrency(
-                              payment.amount,
-                              debt.originalCurrency ||
-                                displayCurrency
-                            )}
-                          </span>
-                        </div>
-                      ))}
+                            <span className="font-medium">
+                              {formatCurrency(
+                                payment.amount,
+                                debt.originalCurrency ||
+                                  displayCurrency
+                              )}
+                            </span>
+                          </div>
+                        )
+                      )}
                     </div>
                   )}
                 </div>

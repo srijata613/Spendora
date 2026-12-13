@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState } from "react";
@@ -10,6 +11,7 @@ import {
   DrawerHeader,
   DrawerTitle,
   DrawerTrigger,
+  DrawerFooter,
 } from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,6 +34,15 @@ export default function DebtPaymentDrawer({
   const currentBalance = Number(
     debt.originalBalance ?? debt.balance
   );
+
+  function handleOpenChange(nextOpen) {
+    if (!nextOpen && !saving) {
+      setAmount("");
+      setNote("");
+    }
+
+    setOpen(nextOpen);
+  }
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -85,7 +96,7 @@ export default function DebtPaymentDrawer({
   return (
     <Drawer
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={handleOpenChange}
     >
       <DrawerTrigger asChild>
         {children}
@@ -94,7 +105,7 @@ export default function DebtPaymentDrawer({
       <DrawerContent>
         <DrawerHeader>
           <DrawerTitle>
-            Record payment · {debt.name}
+            Record Payment · {debt.name}
           </DrawerTitle>
         </DrawerHeader>
 
@@ -112,7 +123,7 @@ export default function DebtPaymentDrawer({
             </p>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1">
             <label
               htmlFor={`debt-payment-${debt.id}`}
               className="text-sm font-medium"
@@ -134,7 +145,7 @@ export default function DebtPaymentDrawer({
             />
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1">
             <label
               htmlFor={`debt-payment-note-${debt.id}`}
               className="text-sm font-medium"
@@ -153,13 +164,31 @@ export default function DebtPaymentDrawer({
             />
           </div>
 
-          <Button
-            type="submit"
-            className="w-full"
-            disabled={saving || !amount}
-          >
-            {saving ? "Recording..." : "Record Payment"}
-          </Button>
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+            This updates the debt balance and saves a repayment
+            record. It does not deduct money from a bank account
+            or create an expense transaction. Record the actual
+            cash outflow separately under Transactions.
+          </div>
+
+          <DrawerFooter className="px-0 pb-0">
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={saving || !amount}
+            >
+              {saving ? "Recording..." : "Record Payment"}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOpen(false)}
+              disabled={saving}
+            >
+              Cancel
+            </Button>
+          </DrawerFooter>
         </form>
       </DrawerContent>
     </Drawer>

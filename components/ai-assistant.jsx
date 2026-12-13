@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
@@ -5,15 +6,18 @@ import {
   getAIConversations,
   getAIConversationMessages,
   sendAIMessage,
+  deleteAIConversation,
 } from "@/actions/ai-chat";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
 import {
   MessageSquare,
   Plus,
   History,
   ArrowLeft,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 
 const subscribe = () => () => {};
@@ -40,6 +44,12 @@ export default function AIAssistant() {
   const [loading, setLoading] = useState(false);
   const [loadingHistory, setLoadingHistory] =
     useState(false);
+  const [loadingConversation, setLoadingConversation] =
+    useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+
+  const [truncatedHistory, setTruncatedHistory] =
+    useState(false);
 
   async function loadConversations() {
     setLoadingHistory(true);
@@ -52,18 +62,19 @@ export default function AIAssistant() {
         "Could not load AI conversations:",
         error
       );
+
+      toast.error("Could not load conversation history.");
     } finally {
       setLoadingHistory(false);
     }
   }
 
-  async function handleToggleAssistant() {
+  function handleToggleAssistant() {
     const nextOpen = !open;
-
     setOpen(nextOpen);
 
     if (nextOpen) {
-      await loadConversations();
+      loadConversations();
     }
   }
 
@@ -71,10 +82,15 @@ export default function AIAssistant() {
     setConversationId(null);
     setMessages([]);
     setQuestion("");
+    setTruncatedHistory(false);
     setHistoryOpen(false);
   }
 
   async function handleSelectConversation(id) {
+    if (loadingConversation) return;
+
+    setLoadingConversation(true);
+
     try {
       const result =
         await getAIConversationMessages(id);
@@ -85,12 +101,63 @@ export default function AIAssistant() {
 
       setConversationId(id);
       setMessages(result.messages || []);
+      setTruncatedHistory(
+        Boolean(result.truncated)
+      );
       setHistoryOpen(false);
     } catch (error) {
       console.error(
         "Could not open AI conversation:",
         error
       );
+
+      toast.error(
+        error.message || "Could not open conversation."
+      );
+    } finally {
+      setLoadingConversation(false);
+    }
+  }
+
+  async function handleDeleteConversation(id) {
+    if (deletingId) return;
+
+    const confirmed = window.confirm(
+      "Delete this conversation and all its messages? This cannot be undone."
+    );
+
+    if (!confirmed) return;
+
+    setDeletingId(id);
+
+    try {
+      const result = await deleteAIConversation(id);
+
+      if (!result?.success) {
+        throw new Error("Could not delete conversation.");
+      }
+
+      setConversations((previous) =>
+        previous.filter(
+          (conversation) => conversation.id !== id
+        )
+      );
+
+      if (conversationId === id) {
+        setConversationId(null);
+        setMessages([]);
+        setTruncatedHistory(false);
+        setHistoryOpen(false);
+      }
+
+      toast.success("Conversation deleted.");
+      await loadConversations();
+    } catch (error) {
+      toast.error(
+        error.message || "Could not delete conversation."
+      );
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -110,6 +177,7 @@ export default function AIAssistant() {
 
       if (!result?.success) {
         setQuestion(content);
+
         throw new Error(
           result?.message || "Could not send message."
         );
@@ -123,6 +191,7 @@ export default function AIAssistant() {
         result.assistantMessage,
       ]);
 
+      setTruncatedHistory(false);
       await loadConversations();
     } catch (error) {
       console.error(
@@ -130,9 +199,8 @@ export default function AIAssistant() {
         error
       );
 
-      alert(
-        error.message ||
-          "Something went wrong. Please try again."
+      toast.error(
+        error.message || "Something went wrong. Try again."
       );
     } finally {
       setLoading(false);
@@ -147,7 +215,7 @@ export default function AIAssistant() {
       window.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      window.alert(
+      toast.error(
         "Voice input is not supported in this browser."
       );
       return;
@@ -171,6 +239,8 @@ export default function AIAssistant() {
         "Voice recognition error:",
         event.error
       );
+
+      toast.error("Voice input could not be completed.");
     };
 
     try {
@@ -180,6 +250,8 @@ export default function AIAssistant() {
         "Unable to start voice recognition:",
         error
       );
+
+      toast.error("Unable to start voice input.");
     }
   }
 
@@ -296,36 +368,71 @@ export default function AIAssistant() {
               ) : (
                 <div className="space-y-2">
                   {conversations.map((conversation) => (
-                    <button
+                    <div
                       key={conversation.id}
-                      type="button"
-                      onClick={() =>
-                        handleSelectConversation(
-                          conversation.id
-                        )
-                      }
-                      className={`w-full rounded-xl border p-3 text-left transition-colors hover:bg-muted ${
+                      className={`flex items-center gap-1 rounded-xl border p-2 ${
                         conversation.id === conversationId
                           ? "border-primary bg-muted/50"
                           : "border-border"
                       }`}
                     >
-                      <p className="truncate text-sm font-medium">
-                        {conversation.title}
-                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSelectConversation(
+                            conversation.id
+                          )
+                        }
+                        disabled={loadingConversation}
+                        className="min-w-0 flex-1 rounded-lg p-1 text-left hover:bg-muted disabled:opacity-50"
+                      >
+                        <p className="truncate text-sm font-medium">
+                          {conversation.title}
+                        </p>
 
-                      <p className="mt-1 truncate text-xs text-muted-foreground">
-                        {conversation.lastMessage ||
-                          "No messages"}
-                      </p>
-                    </button>
+                        <p className="mt-1 truncate text-xs text-muted-foreground">
+                          {conversation.lastMessage ||
+                            "No messages"}
+                        </p>
+                      </button>
+
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="shrink-0 text-muted-foreground hover:text-red-500"
+                        disabled={
+                          deletingId === conversation.id
+                        }
+                        onClick={() =>
+                          handleDeleteConversation(
+                            conversation.id
+                          )
+                        }
+                        aria-label={`Delete ${conversation.title}`}
+                        title="Delete conversation"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
                   ))}
                 </div>
               )}
             </div>
           ) : (
             <>
-              <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              <div
+                className="flex-1 space-y-3 overflow-y-auto p-4"
+                aria-live="polite"
+                role="log"
+              >
+                {truncatedHistory && (
+                  <p className="text-center text-xs text-muted-foreground">
+                    Showing the most recent 200 messages in
+                    this conversation.
+                  </p>
+                )}
+
                 {messages.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center text-center">
                     <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-purple-600/10 text-purple-600">
@@ -337,8 +444,9 @@ export default function AIAssistant() {
                     </h3>
 
                     <p className="mt-1 max-w-xs text-sm text-muted-foreground">
-                      Ask about your recorded spending,
-                      income, recurring expenses or debt.
+                      Ask about your recorded spending, income,
+                      budgets, account balances, recurring
+                      payments or debt.
                     </p>
 
                     <p className="mt-4 text-xs text-muted-foreground">
