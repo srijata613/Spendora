@@ -1,4 +1,3 @@
-
 export const dynamic = "force-dynamic";
 
 import { getUserAccounts, getDashboardData } from "@/actions/dashboard";
@@ -6,7 +5,7 @@ import { getCurrentBudget } from "@/actions/budget";
 import { getCategoryBudgets } from "@/actions/category-budget";
 import { getCategorySpending } from "@/actions/category-spending";
 import { getUpcomingBills } from "@/actions/bills";
-import { getUserDebts } from "@/actions/debt";
+import { getDebtPlannerData } from "@/actions/debt";
 import { getFinancialHealthScore } from "@/actions/financial-health";
 import { getSpendingInsights } from "@/actions/spending-insights";
 import { getAnomalyInsights } from "@/actions/anomaly-insights";
@@ -36,7 +35,7 @@ export default async function DashboardPage() {
     categoryBudgets,
     categorySpending,
     upcomingBills,
-    debts,
+    debtPlannerData,
     financialHealth,
     insights,
     anomalies,
@@ -46,7 +45,7 @@ export default async function DashboardPage() {
     getCategoryBudgets(),
     getCategorySpending(),
     getUpcomingBills(),
-    getUserDebts(),
+    getDebtPlannerData(),
     getFinancialHealthScore(),
     getSpendingInsights(),
     getAnomalyInsights(),
@@ -98,6 +97,7 @@ export default async function DashboardPage() {
             <h2 className="text-lg font-semibold">
               Category Budgets
             </h2>
+
             <p className="text-sm text-muted-foreground">
               Track spending against your category limits.
             </p>
@@ -119,8 +119,8 @@ export default async function DashboardPage() {
         ) && (
           <p className="rounded-lg border border-amber-200 p-3 text-sm text-amber-800">
             Some category totals cannot currently be compared because
-            exchange rates could not be verified. You can still edit a
-            limit to save it in {baseCurrency}.
+            exchange rates could not be verified. You can still edit
+            a limit when its currency conversion is available.
           </p>
         )}
 
@@ -167,7 +167,7 @@ export default async function DashboardPage() {
                   budget={budget}
                   spent={currentSpent}
                   limit={limit}
-                  rollover={rollover}
+                  rolloverAmount={rollover}
                 />
               );
             })}
@@ -194,6 +194,7 @@ export default async function DashboardPage() {
             <h2 className="text-lg font-semibold">
               Upcoming Bills
             </h2>
+
             <p className="text-sm text-muted-foreground">
               Review due dates and mark payments when completed.
             </p>
@@ -210,7 +211,14 @@ export default async function DashboardPage() {
         <UpcomingBills bills={upcomingBills || []} />
       </section>
 
-      <DebtPlanner debts={debts} currency={baseCurrency} />
+      <DebtPlanner
+        debts={debtPlannerData?.debts || []}
+        currency={debtPlannerData?.currency || baseCurrency}
+        plan={debtPlannerData?.plan}
+        conversionAvailable={
+          debtPlannerData?.conversionAvailable !== false
+        }
+      />
 
       <DashboardOverview
         accounts={accounts}
@@ -225,6 +233,7 @@ export default async function DashboardPage() {
           <h2 className="text-lg font-semibold">
             Your Accounts
           </h2>
+
           <p className="text-sm text-muted-foreground">
             Balances are displayed in each account&apos;s original currency.
           </p>
@@ -235,6 +244,7 @@ export default async function DashboardPage() {
             <Card className="h-full cursor-pointer border-dashed transition-colors hover:border-primary hover:bg-muted/40">
               <CardContent className="flex min-h-40 h-full flex-col items-center justify-center pt-5 text-muted-foreground">
                 <Plus className="mb-2 h-10 w-10" />
+
                 <p className="text-sm font-medium">
                   Add New Account
                 </p>
